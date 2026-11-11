@@ -229,7 +229,7 @@ static s32 fat_file_crc(const char *devpath, u32 *crc_out, u32 *size_out)
  * dir is a FAT-module path like "1:/" or "1:/sub dir". */
 static void walk(const char *dir, int drive, u32 crc_max, int depth)
 {
-	enum { NAMES = 8192 };
+	enum { NAMES = 4096 };
 	char *p = ios_path(dir);
 	char *names = iosAlloc(heap, NAMES);
 	u32 *count = iosAlloc(heap, 32);
@@ -485,7 +485,7 @@ static int fatcheck(int argc, char **argv)
 		say("RESULT error=reload\n");
 		return 1;
 	}
-	heap = iosCreateHeap(512 * 1024);
+	heap = iosCreateHeap(80 * 1024);
 	if (heap < 0) {
 		say("RESULT error=heap\n");
 		return 1;
