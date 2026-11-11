@@ -394,7 +394,7 @@ static void write_tests(int drive)
 	else
 		r = IOS_IoctlvFormat(heap, fatfd, FAT_UMOUNT_SD, ":");
 	say("UMOUNT = %d\n", r);
-	CHECK(r == 0, "UMOUNT = %d\n", r);
+	CHECK(r >= 0, "UMOUNT = %d\n", r);   /* 1: the USB client was shut down */
 	/* the caller mounts again: see remount() */
 }
 
