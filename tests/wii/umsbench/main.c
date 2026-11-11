@@ -4,13 +4,16 @@
  *     hbc.py run umsbench.dol [--ios=249] [--write-back [--writes=N]]
  *                             [--big-writes=N] [--timeout=N] [--quirks=N] [--log]
  *                             [--pattern=N]   (SCRATCH drives only: overwrites)
- *                             [--port=N|none] [--alternate] [--seq=MIB]
+ *                             [--port=N|none] [--alternate [--alt-write=N]] [--seq=MIB]
  *
  * --port=N (0 or 1) sends SET_PORT N on the fd before UMS_INIT: the drive of
  * that USB port (docs/usb-ports.md); --port=none sends no SET_PORT, so the fd
  * gets the module's default port. --alternate then also starts the other
  * port on the same fd and switches between the two ten times, reading the
  * capacity and one sector of each drive; they must stay the same per port.
+ * --alt-write=N (SCRATCH drives, needs --alternate) writes N sectors and N/4
+ * 64-sector blocks switching the port before each write, and checks that
+ * each drive got only its own data (an ALTWRITE line).
  *
  * --seq=MIB times sustained sequential reads, read only: for each request
  * size in SEQ_SIZES (512-byte sectors) it reads MIB MiB in a row, 3 passes,
@@ -319,6 +322,7 @@ static int bench(int argc, char **argv)
 	u32 port = 0;
 	bool no_port = false;
 	bool alternate = false;
+	int alt_write = 0;
 	bool list_slots = false;
 	u32 seq_mib = 0;
 	struct timing r1 = {0}, r64 = {0}, w1 = {0}, w64 = {0};
@@ -349,6 +353,8 @@ static int bench(int argc, char **argv)
 			port = strtoul(argv[i] + 7, NULL, 10);
 		else if (!strcmp(argv[i], "--alternate"))
 			alternate = true;
+		else if (!strncmp(argv[i], "--alt-write=", 12))
+			alt_write = atoi(argv[i] + 12);
 		else if (!strcmp(argv[i], "--slots"))
 			list_slots = true;
 		else if (!strncmp(argv[i], "--seq=", 6))
@@ -503,6 +509,70 @@ static int bench(int argc, char **argv)
 			sector_size = secsz[0];
 		say("ALTERNATE ports=%u,%u cap=%u,%u wrong=%u same_drive=%u\n", ports[0], ports[1],
 		    cap[0], cap[1], wrong, (cap[0] == cap[1] && sum[0] == sum[1]));
+	}
+
+	/* --alt-write=N (with --alternate), SCRATCH drives only: on one fd, write
+	 * N single sectors and N/4 64-sector blocks, switching the port before
+	 * every write, each port with its own pattern; then read everything back
+	 * on each port. A write that lands on the other drive shows as "foreign"
+	 * (the other port's pattern), one that does not land as a mismatch. */
+	if (alt_write > 0 && alternate) {
+		u32 base = lba + 2048, bad[2] = {0, 0}, foreign[2] = {0, 0}, wfail = 0;
+		u32 nbig = alt_write / 4 ? alt_write / 4 : 1, seed[2] = {0xA0A00000u ^ (u32) gettime(), 0};
+		struct timing aw[2] = {{0}, {0}};
+		seed[1] = ~seed[0];
+		say("umsbench: ALT-WRITE at sector %u: %d single + %u x %u-sector writes, port switched "
+		    "before each\n", base, alt_write, nbig, big);
+		for (int i = 0; i < alt_write + (int) nbig; i++) {
+			for (u32 k = 0; k < 2; k++) {
+				bool is_big = i >= alt_write;
+				u32 sec = is_big ? base + 512 + (i - alt_write) * big : base + i;
+				u32 cnt = is_big ? big : 1;
+				u32 *w = (u32 *) buf;
+				for (u32 s = 0; s < cnt * sector_size / 4; s++)
+					w[s] = seed[k] ^ ((sec + s / (sector_size / 4)) * 0x9E3779B1u) ^
+					       ((s % (sector_size / 4)) * 0x85EBCA77u);
+				IOS_IoctlvFormat(heap, fd, USB_IOCTL_SET_PORT, "i:", k);
+				s64 s0 = gettime();
+				s32 wr = rw(USB_IOCTL_UMS_WRITE_SECTORS, sec, cnt, buf, cnt * sector_size);
+				add(&aw[k], s0, wr);
+				if (wr)
+					wfail++;
+			}
+		}
+		for (u32 k = 0; k < 2; k++) {
+			IOS_IoctlvFormat(heap, fd, USB_IOCTL_SET_PORT, "i:", k);
+			for (int i = 0; i < alt_write + (int) nbig; i++) {
+				bool is_big = i >= alt_write;
+				u32 sec = is_big ? base + 512 + (i - alt_write) * big : base + i;
+				u32 cnt = is_big ? big : 1;
+				for (u32 s = 0; s < cnt; s++) {
+					u32 *w = (u32 *) buf;
+					bool ok = true, other = true;
+					if (rw(USB_IOCTL_UMS_READ_SECTORS, sec + s, 1, buf, sector_size) != 0) {
+						bad[k]++;
+						continue;
+					}
+					for (u32 q = 0; q < sector_size / 4 && (ok || other); q++) {
+						u32 x = ((sec + s) * 0x9E3779B1u) ^ (q * 0x85EBCA77u);
+						ok = ok && w[q] == (seed[k] ^ x);
+						other = other && w[q] == (seed[!k] ^ x);
+					}
+					if (!ok) {
+						bad[k]++;
+						if (other)
+							foreign[k]++;
+					}
+				}
+			}
+		}
+		IOS_IoctlvFormat(heap, fd, USB_IOCTL_SET_PORT, "i:", port);
+		say("umsbench: alt-write port %u: %u writes avg %u us (1 or %u sectors), max %llu us, %u failed\n",
+		    0, aw[0].n, avg(&aw[0]), big, aw[0].max_us, aw[0].failed);
+		say("umsbench: alt-write port %u: %u writes avg %u us, max %llu us, %u failed\n", 1, aw[1].n,
+		    avg(&aw[1]), aw[1].max_us, aw[1].failed);
+		say("ALTWRITE ports=0,1 write_failed=%u bad=%u,%u foreign=%u,%u\n", wfail, bad[0], bad[1],
+		    foreign[0], foreign[1]);
 	}
 
 	/* --pattern=N, for a SCRATCH drive only (it overwrites sectors): write
