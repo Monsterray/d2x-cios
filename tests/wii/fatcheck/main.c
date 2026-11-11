@@ -445,7 +445,7 @@ static int fatcheck(int argc, char **argv)
 	s32 part = -1;
 	int drive = 1;
 	bool write = false;
-	const char *image = NULL;
+	const char *image = NULL, *rootdir = "";
 
 	for (int i = 1; i < argc; i++) {
 		if (!strncmp(argv[i], "--ios=", 6))
@@ -464,6 +464,8 @@ static int fatcheck(int argc, char **argv)
 			crc_max = strtoul(argv[i] + 10, NULL, 0);
 		else if (!strncmp(argv[i], "--writeimg=", 11))
 			image = argv[i] + 11;
+		else if (!strncmp(argv[i], "--root=", 7))
+			rootdir = argv[i] + 7;
 		else if (!strncmp(argv[i], "--image-port=", 13))
 			image_port = atoi(argv[i] + 13);
 	}
@@ -577,8 +579,8 @@ static int fatcheck(int argc, char **argv)
 		return 1;
 	}
 
-	char root[8];
-	snprintf(root, sizeof(root), "%d:/", drive);
+	char root[64];
+	snprintf(root, sizeof(root), "%d:/%s", drive, rootdir);
 	t0 = gettime();
 	walk(root, drive, crc_max, 0);
 	say("walk done in %u ms\n", ms_since(t0));
