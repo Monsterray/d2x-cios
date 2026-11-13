@@ -6,7 +6,7 @@
 
 # d2x cIOS
 
-d2x is a custom IOS (cIOS) for the Nintendo Wii and the Wii U's vWii mode. It is Nintendo's own IOS with extra modules added, so homebrew can use things the stock IOS does not offer: USB drives and SD cards as storage, loading games from them, and more. USB Loader GX, Nintendont and many other loaders need it. It is for homebrew only.
+d2x is a custom IOS (cIOS) for the Nintendo Wii and the Wii U's vWii mode. It is Nintendo's own IOS with extra modules added. Homebrew can then use things the stock IOS does not offer: USB drives and SD cards as storage, loading games from them, and more. USB Loader GX, Nintendont and many other loaders need it. It is for homebrew only.
 
 d2x is an enhanced version of Waninkoko's cIOSX rev21. This repository is a fork of [wiidev/d2x-cios](https://github.com/wiidev/d2x-cios) that adds tests, a reproducible build and fixes for USB and SD problems. The fixes are kept in separate commits so upstream can take them.
 
@@ -22,7 +22,11 @@ The first release of this fork, built on upstream d2x v11. Mostly it is about US
 - **Other modules:** fixes in MLOAD, FAT and DIP: requests are checked, errors fail cleanly.
 - **Versions** are now `major.minor.patch`. USB Loader GX shows 11.1.0 as `d2x v11-1-0`.
 
-The full list is in [data/Changelog.txt](data/Changelog.txt). Tested on two Wiis with USB Loader GX, Nintendont and the Homebrew Channel, on bases 56 and 58, with FAT32 USB drives and the SD card. All four usual slots (248 to 251, bases 38, 56, 57 and 58) were installed with the installer's NUS download and read a USB drive.
+The full list is in [data/Changelog.txt](data/Changelog.txt).
+
+It was tested on two Wiis with USB Loader GX, Nintendont and the Homebrew Channel, on bases 56 and 58, with FAT32 USB drives and the SD card.
+
+All four usual slots (248 to 251, bases 38, 56, 57 and 58) were installed with the installer's NUS download and read a USB drive.
 
 ## Download
 
@@ -54,7 +58,7 @@ A cIOS is installed into a slot (a number) on top of a base IOS. These are the u
 | 250 | 57 | USB loaders |
 | 248 | 38 | The few games that need it |
 | 251 | 58 | USB through Nintendo's own USB 2.0 driver (the USBS module) |
-| Wii Mini | IOS57 v31775 or v31776, any free slot. **Untested on hardware.** Ported from d2xl by Leseratte10; see [docs/wii-mini.md](docs/wii-mini.md). The Mini has no SD slot and no network, so the base IOS cannot be downloaded. |
+| Wii Mini | IOS57 v31775 or v31776, any free slot. **Untested on hardware.** Ported from d2xl by Leseratte10. See [docs/wii-mini.md](docs/wii-mini.md). The Mini has no SD slot and no network, so the base IOS cannot be downloaded. |
 
 Bases 37, 53, 55 and 80 are also in the maps but are rarely used. The installer downloads the base IOS from Nintendo's update server when it needs one, so the Wii needs a network connection. Which bases the maintainers checked, and how, is in [CONTRIBUTING.md](CONTRIBUTING.md#which-bases-we-test).
 
@@ -62,7 +66,7 @@ If you are unsure, install 249 on base 56 and see whether your loader works.
 
 ## Known limits
 
-- A USB drive left stuck by a console reset (the reset came in the middle of a transfer) has to be unplugged before it works again. d2x now fails fast instead of hanging, but the Wii cannot switch its USB ports' power from software.
+- A console reset in the middle of a transfer leaves a USB drive stuck. Unplug the drive before it works again. d2x now fails fast instead of hanging, but the Wii cannot switch its USB ports' power from software.
 - On a SanDisk "USB 3.2Gen1" flash drive, writes land stale data. This happens with every d2x version, upstream included. Reads work. Do not install games to that drive from a loader.
 - Tested USB drives were all FAT32. NTFS, WBFS partitions and other drive models were not tested on a Wii.
 - Dolphin cannot run a cIOS, so nothing here can be tried in an emulator.
@@ -80,7 +84,7 @@ tools/build.sh test    # host tests against simulated hardware
 
 ## Credits and licence
 
-d2x was made by davebaol and later by blackb0x, on the work of the people below. The changes in this fork are by Monty Perrotti (Monsterray). d2x is free software under the GNU General Public License v3; see [LICENSE](LICENSE). Upstream documentation and tutorials are in the [d2x wiki](https://github.com/wiidev/d2x-cios/wiki).
+d2x was made by davebaol and later by blackb0x, on the work of the people below. The changes in this fork are by Monty Perrotti (Monsterray). d2x is free software under the GNU General Public License v3. See [LICENSE](LICENSE). Upstream documentation and tutorials are in the [d2x wiki](https://github.com/wiidev/d2x-cios/wiki).
 
  * *rodries*, for the help with EHCI improvements.
  * *Crediar*, for all I learned studying [Sneek](http://code.google.com/p/sneek) source code.

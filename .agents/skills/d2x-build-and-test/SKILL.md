@@ -23,8 +23,8 @@ tools/build.sh shell           # a shell in the build image
 
 - The image (`docker/Dockerfile`) pins Debian by digest and devkitARM r32 by SHA-256. It is tagged with the Dockerfile's git hash, so editing the Dockerfile rebuilds it.
 - On Windows, run from Git Bash. When `docker` is not on PATH, `build.sh` uses Docker inside WSL (`wsl -e docker`).
-- The build is reproducible: `SOURCE_DATE_EPOCH` comes from the last commit. With an unchanged tree, two builds give byte-identical `.app` files. Use that to show a change is neutral (compare hashes before and after).
-- `maked2x.sh` needs gawk (`replace.awk` uses `rshift`). It now stops if the replacement fails; before, mawk left empty `ciosmaps.xml`, `ReadMe.txt` and `d2x-beta.bat` files.
+- The build is reproducible. `SOURCE_DATE_EPOCH` comes from the last commit. With an unchanged tree, two builds give byte-identical `.app` files. Use that to show a change is neutral: compare hashes before and after.
+- `maked2x.sh` needs gawk (`replace.awk` uses `rshift`). It now stops if the replacement fails. Before, mawk left empty `ciosmaps.xml`, `ReadMe.txt` and `d2x-beta.bat` files.
 - Don't remove an image on your own initiative. Run `docker system df` to see the space. Old `d2x-build:*` tags are safe to remove; other images and containers are not yours.
 
 ## Host tests
@@ -37,10 +37,10 @@ make -C tests/host             # the same, with a local cc
 
 - `tests/host/ums/` builds `source/ehci-module/tinyehci/usbstorage.c` unchanged, in one translation unit (`ums_unit.c`), against `sim.c`: a simulated Bulk-Only drive and EHCI layer.
 - Time is simulated. A test that would hang the module stops at `sim.limit_us` and reports `hung` with its counters (CBWs, CSWs, BOT resets, clear-halts, port resets).
-- To add a fault: add a countdown field to `struct sim` (`sim.h`), act on it in `sim.c` where the real device would misbehave, and write a test that sets it. Model the fault on what a real drive does (USB Mass Storage Class Bulk-Only Transport 1.0, sections 5 and 6), and say so in a comment.
-- Host builds are 64-bit and little-endian. Code that compares structs containing pointers, or that depends on endianness, can behave differently. The descriptor comparison in `USBStorage_Open()` is the known case; `sim.c` serves descriptors from static storage for it.
+- To add a fault: add a countdown field to `struct sim` (`sim.h`), act on it in `sim.c` where the real device would misbehave, and write a test that sets it. Model the fault on what a real drive does (USB Mass Storage Class Bulk-Only Transport 1.0, sections 5 and 6). Say so in a comment.
+- Host builds are 64-bit and little-endian. Code that compares structs containing pointers, or that depends on endianness, can behave differently. The descriptor comparison in `USBStorage_Open()` is the known case. `sim.c` serves descriptors from static storage for it.
 - An unexpected `FIXED?` result means a `known_bug` test passes. Find out why before removing the mark.
-- The image is Debian trixie (gcc 14) on purpose: gcc 12's AddressSanitizer hung at start-up in 2 of 20 runs on this workstation's WSL 2 kernel (6.18, 32 bits of mmap randomization), looping on `AddressSanitizer:DEADLYSIGNAL`; gcc 14 hung in 0 of 40. Docker's default seccomp profile blocks `setarch -R`, so turning randomization off is not the fix. The Makefile also wraps the run in `timeout 300`.
+- The image is Debian trixie (gcc 14) on purpose. gcc 12's AddressSanitizer hung at start-up in 2 of 20 runs on this workstation's WSL 2 kernel (6.18, 32 bits of mmap randomization). It looped on `AddressSanitizer:DEADLYSIGNAL`. gcc 14 hung in 0 of 40. Docker's default seccomp profile blocks `setarch -R`, so turning randomization off is not the fix. The Makefile also wraps the run in `timeout 300`.
 
 ## Dolphin
 
@@ -55,7 +55,6 @@ Hardware runs go through the shared bench queue (`wiibench.py add ... -- CMD`, t
 - A job must leave the Wii in the Homebrew Channel and collect its own logs.
 - Test with the kind of drive the bug was seen on, and record the drive (vendor, product, size, file system) with the result.
 
-The bench test program (a DOL that opens the cIOS's USB device, times sector reads and writes, and reports through the HBC log) is the next piece to build; see docs/roadmap.md.
 
 ## Review and release
 
