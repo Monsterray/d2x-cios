@@ -86,7 +86,7 @@ What the repository shows. The history is in `upstream/d2x-alt`. It is d2x v9 (r
 | USBS module code | 0x3000 region, 740 bytes free (release), 356 free `+dbg` | `docs/module-size.md` |
 | USBS module heap | 32 KB (`heapspace[0x2000]` u32, `usb-module/main.c`), of which 16 KB is the bounce buffer | `docs/usb-storage.md`, `usb-module/main.c` |
 | FAT module code | 20480 bytes region, 2448 free | `docs/module-size.md` |
-| Which EHCI root ports are the two external sockets | **not verified in this tree.** This fork keeps 0 and 3 (`ehci_release_ports`). d2x v9 and Hermes used 0 and 1. Internal Bluetooth is on an OHCI companion port. Must be found on a Wii (section 6). | `ehci.c:969-982`, v9 `ehci.c` |
+| Which EHCI root ports are the two external sockets | **Measured: root port 0 is the bottom rear socket, root port 1 the top one.** Root port 2 is the internal Bluetooth module (full speed, OHCI1), root port 3 is unused. d2x v9 and Hermes used 0 and 1 too. | wii-bench facts `storage-usb.hollywood.rear-ports-ehci`, `storage-usb.bench.port-map` (register reads on two Wiis, 2026-12-08) |
 | USBS: which physical port a device is on | IOS58 does not say. It gives only `device_id`, VID/PID | `usb2.h:152` |
 
 Memory cost of a second drive (the figures below are the estimates made before the build, and section 7.2 has the real sizes):
@@ -155,7 +155,7 @@ The design commit is `debcb99`. The review fixes are in commits `2575b59` and `4
 
 - **EHCI module (`source/ehci-module`): two drives, one controller.**
   - `tinyehci/usbstorage.c` keeps the live drive state and parks the other in `ums_park[]`. `USBStorage_Select(port)` swaps them (the module loop is single-threaded).
-  - `ums_root_port[UMS_PORTS] = { 0, 1 }` (`usbstorage.c` ~:249) maps the logical port to the EHCI root port. **Whether the second socket is root port 1 or 3 is unverified** (sections 6 and 10).
+  - `ums_root_port[UMS_PORTS] = { 0, 1 }` (`usbstorage.c` ~:249) maps the logical port to the EHCI root port. Root port 1 is the top rear socket (measured, section 4).
   - The USB address of a drive is `cnt = port + 2`. This replaces section 5.1 point 6, which said `dev->id = port + 1`.
   - Port 1 comes back from OHCI at the first `UMS_INIT` on it, and goes back when no drive is mounted on it (section 7.3). Port 1 looks at the port's connect bit, and resets and enumerates in the one call. So a drive plugged in after boot mounts with one `UMS_INIT` (a host test found that). Port 0 is unchanged and still needs a second `UMS_INIT` after a late plug.
   - The wait for a replug on port 1 is bounded: `UMS_GONE_MS` = 3000 ms (`usbstorage.c` ~:258), then the request fails. So a gone drive on port 1 cannot hold the module's single thread. Port 0 keeps the old unlimited wait.
@@ -220,6 +220,21 @@ An Opus review found four defects. Commits `2575b59` and `4d5af85` fix them. Sec
 
 The host tests do not reach the dispatch in `loop.c` and `main.c` (the early return for a `PORT_BAD` fd, the forget at open). `tests/host/ums/ums_unit.c` repeats the routing of a read (`ums_fd_read`). The rest is checked by reading.
 
+### 7.5 The top socket at start (Monsterray/d2x-cios#2)
+
+Until this change, `ehci_release_ports()` handed root port 1 to OHCI at every start, so a high-speed drive in the top socket ran at USB 1.1 for IOS and the EHCI module saw it only after a `UMS_INIT` on port 1 took the port back (`ehci_acquire_port`, never run on a Wii before).
+
+- **At start (`EHCI_Init`).**
+  - `ehci_release_ports()` keeps root port 1 when the device there is not low speed. It still always releases root port 2 (Bluetooth), and any empty or low-speed port.
+  - `ehci_startup_recover()` resets the kept port as it does port 0. A full-speed device does not enable, so that reset hands it to OHCI (as before for port 0).
+  - `ehci_keep_storage_port(1)` (`tinyehci/ehci_enum.h`) enumerates what is left, a high-speed device, within the open's budget (`EHCI_ENUM_DISCOVER_MS`). It reads the configuration descriptor and keeps the port only for an interface of class 8 (mass storage). Anything else (a LAN adapter, a hub, a device that does not answer) goes to OHCI as before, so IOS can use it.
+- **The default port.** When root port 1 kept a drive and root port 0 has nothing for EHCI, `ums_default_port` is 1. `loop.c` copies it to `fdport.h`'s `port_dflt`: an fd that never sends `SET_PORT` (the FAT module, the DIP plugin, a loader that does not know about ports) then gets the top drive. Otherwise it is 0, as before. It is decided once, at start: a drive plugged into the bottom socket later does not change it.
+- `SET_PORT 0` and `1` choose the socket, whatever the default. With the default at 1, an fd on port 0 takes a slot of the fd table and an fd on port 1 does not.
+- **`+dbg`** has no room for this (40 bytes free in EHCI `exe`, section 7.2 and `docs/module-size.md`). There `EHCI_Init()` releases root port 1 at start as before and the default stays 0; `SET_PORT 1` still reaches the top socket through `ehci_acquire_port`.
+- Sizes (EHCI `exe`, of 20480): release 19464 (1016 free), +336 bytes over develop's 19128; `+dbg` 20440 (40 free), +8. USBS release +4 (12120). Measured from the build's program headers.
+- Host tests: `boot_keeps_a_drive_in_the_second_socket`, `boot_gives_a_device_that_is_not_storage_to_ohci` (also a device that never answers: released within 6 s), `default_port_1`. The sim (`tests/host/ums/sim.c`) answers the configuration descriptor request; `sim.not_storage` makes the interface vendor class. `ehci_release_ports()` itself is in `ehci.c`, which the host tests do not build.
+- `umsbench --port=none` sends no `SET_PORT`, so the fd gets the default port.
+
 ## 8. Using it: the client API
 
 For loader authors (USB Loader GX, WiiFlow) and anyone who opens `/dev/usb2`:
@@ -239,7 +254,6 @@ By design these combinations work: NAND emulation on port 1 with the game on por
 - **The UMS mode is per fd, not per port.** The keepalive runs while any open fd has sent `UMS_INIT` (section 7.3). The sector requests do not check it, as before.
 - **The `main.c` dispatch is not host-tested** (EHCI `loop.c` and USBS `main.c`). The host tests drive the storage code and `fdport.h`, not the IPC loop. Reading is the only check of the `SET_PORT` case, the per-request port select, the refusal of a `PORT_BAD` fd and the forget at open.
 - USBS: which drive is "port 1" follows IOS's device list and the order in which drives mount. It is not the physical socket.
-- EHCI: `ums_root_port[1]` is a guess (1). If the second socket is root port 3, port 1 finds nothing.
 - `+dbg` USBS has one port, `+dbg` EHCI two. USBS release has 180 bytes free (36 `+dbg`) and `+dbg` EHCI 56. The next change in either needs a size check.
 - The fd table has 12 slots for the fds on port 1 or that sent `UMS_INIT`. The loader, the FAT module and the DIP plugin each take one when they use the drive. A 13th fd that asks for port 1 is refused (and cut off). An fd that finds no slot for its `UMS_INIT` is not counted, so the keepalive can then stop early but never run on.
 - A hang inside IOS (a stuck drive, a replug during a transfer) is not recoverable without a power cycle: see section 6.

@@ -172,3 +172,14 @@ The `sdio.c` fix (one more `os_sync_after_write` call per command, [sd-high-spee
 | FFSP | 12288 | 6716 (5572) | 6716 (5572) |
 
 Before: MLOAD 9376 / 12088, FAT 23296 / 24008, EHCI 19120 / 20424, USBS 12108 (180) / 12252 (36). DIPP, ES and FFSP do not link `sdio.c`. The `ram` regions are unchanged except MLOAD `+dbg` and FAT, which did not move either (FAT 138944 / 139200 of 139264). USBS `+dbg` (28 free) and EHCI `+dbg` (48 free) are now the tightest. The next byte there needs a region change.
+
+## The top USB socket at start (2026-12-09)
+
+The change keeps EHCI root port 1 for a high-speed drive at start ([usb-ports.md](usb-ports.md), section 7.5). Measured from the program headers against the section above.
+
+| Module | Region | Release used (free) | `+dbg` used (free) |
+| --- | --- | --- | --- |
+| EHCI | 20480 | 19464 (1016) | 20440 (40) |
+| USBS | 12288 | 12120 (168) | 12260 (28) |
+
+EHCI release grows by 336 bytes: the boot check `ehci_keep_storage_port()` and the default port. `+dbg` leaves both out and releases the socket at start as before (+8 bytes): 288 bytes over its region with them in. EHCI `+dbg` (40 free) and USBS `+dbg` (28 free) stay the tightest.

@@ -238,13 +238,15 @@ static u16 __pid = 0;
  * root port of its own. The statics above and below are the state of the drive
  * that is selected, the live one; USBStorage_Select() parks it in ums_park[] and
  * loads the other's. The module serves one request at a time, so nothing else
- * touches them in between. Logical port 0 is what a loader that never sends
- * SET_PORT gets, on root port 0 as before.
+ * touches them in between. A loader that never sends SET_PORT gets logical
+ * port 0, on root port 0 as before, unless only the second socket had a drive
+ * at module start (ums_default_port, fdport.h).
  *
- * The EHCI root port of each logical port. Which root port is the second
- * socket is not verified on a Wii: d2x v9 used root port 1 (taken back from
- * OHCI on demand, see ehci_acquire_port); this tree otherwise keeps ports 0
- * and 3 (ehci_release_ports). One constant to change.
+ * The EHCI root port of each logical port. The bottom rear socket is root
+ * port 0 and the top one root port 1 (measured on two Wiis, wii-bench fact
+ * storage-usb.hollywood.rear-ports-ehci), as d2x v9 used. ehci_release_ports()
+ * keeps root port 1 for a high-speed drive; otherwise UMS_INIT takes it back
+ * from OHCI on demand (ehci_acquire_port).
  */
 static const u8 ums_root_port[UMS_PORTS] = { 0, 1 };
 static u8 ums_cur;			/* the logical port whose state is live */
@@ -1553,8 +1555,9 @@ s_printf("\n***************************************************\nUSBStorage_Init
 
 #endif
 
-	// The second socket: EHCI gave it to OHCI at boot (ehci_release_ports),
-	// whatever was in it. Take it back, and see what is plugged in now: a
+	// The second socket: EHCI kept it at boot only for a high-speed drive
+	// (ehci_keep_storage_port), and gives it back to OHCI when no drive is
+	// mounted. Take it back if OHCI has it, and see what is plugged in now: a
 	// drive plugged in since the last call is reset and enumerated here, so
 	// this one call mounts it (port 0 needs a second call, as before).
 	if(ums_cur != 0)

@@ -166,6 +166,7 @@ void ums_unplug(void)
 	}
 	for (int i = 0; i < PORT_FDS; i++)
 		port_fd[i] = port_of[i] = 0;
+	port_dflt = 0;
 	handshake_mode = 0;
 	usb_timeout = 1000 * 1000;
 	sim_dev.toggles = 0;
@@ -178,6 +179,8 @@ void ums_startup(void)
 {
 	ehci_startup_recover();
 }
+int ums_keep_port(int port) { return ehci_keep_storage_port(port); }
+void ums_set_default_port(int port) { port_dflt = port; }
 int ums_power_cycle(void) { return ehci_port_power_cycle(0); }
 int ums_quiesce(void)
 {

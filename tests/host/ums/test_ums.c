@@ -913,6 +913,72 @@ static void test_port1_umount_goes_back_to_ohci(void)
 	CHECK(sims[0].owner == false, "port 0's socket was released");
 }
 
+/* At module start a high-speed device in the second socket is still EHCI's
+ * (ehci_release_ports keeps it). A drive stays: the first UMS_INIT on port 1
+ * mounts it without taking the port back from OHCI. */
+static void test_boot_keeps_a_drive_in_the_second_socket(void)
+{
+	sim_sel(1);
+	sim.disconnected = false;
+	sim.owner = false;
+	CHECK(ums_keep_port(1) == 1, "a drive in the second socket was not kept");
+	CHECK(!sims[1].owner && sims[1].config_reads >= 1, "owner %d, %u config reads", sims[1].owner, sims[1].config_reads);
+	mount_port1();
+	CHECK(sims[1].acquires == 0, "taken back %u times, though EHCI kept it", sims[1].acquires);
+	CHECK(read_port(1, 7, 2), "read of port 1 failed: %s", sim_summary());
+	sim_sel(0);
+	CHECK(sim.portsc_writes == 0 && sim.port_resets == 0, "port 0 touched: %s", sim_summary());
+}
+
+/* Anything else there (a LAN adapter, a hub) goes to OHCI at start, as before,
+ * so IOS can use it; an empty socket (released at boot) is not touched */
+static void test_boot_gives_a_device_that_is_not_storage_to_ohci(void)
+{
+	u32 w;
+	sim_sel(1);
+	w = sim.portsc_writes;
+	CHECK(ums_keep_port(1) == 0 && sims[1].owner && sims[1].portsc_writes == w, "touched an empty socket");
+	sim_sel(1);
+	sim.disconnected = false;
+	sim.owner = false;
+	sim.not_storage = true;
+	CHECK(ums_keep_port(1) == 0, "kept a device that is not storage");
+	CHECK(sims[1].owner, "a device that is not storage stayed with EHCI: IOS never sees it");
+	CHECK(ums_dev_id(1) == 0, "the device is still known");
+	/* one that never answers: given up within the budget, and released */
+	sim_sel(1);
+	sim.not_storage = false;
+	sim.owner = false;
+	sim.silent = true;
+	u64 t = sim.now_us;
+	CHECK(ums_keep_port(1) == 0 && sims[1].owner, "a silent device was kept");
+	/* within the open's budget, EHCI_ENUM_DISCOVER_MS (4 s), and a transfer timeout */
+	CHECK(sim.now_us - t <= 6000000ull, "took %.1f s", (sim.now_us - t) / 1e6);
+}
+
+/* Only the second socket had a drive at start (ums_default_port 1): an fd
+ * that never sends SET_PORT reads it; SET_PORT 0 and 1 still choose */
+static void test_default_port_1(void)
+{
+	ums_set_default_port(1);
+	mount_port1();
+	CHECK(ums_fd_port(3) == 1, "the default is port %d", ums_fd_port(3));
+	CHECK(ums_fd_read(3, 10, 1, buf) && memcmp(buf, sims[1].data + 10 * SECTOR, SECTOR) == 0, "an fd without SET_PORT does not read port 1");
+	CHECK(ums_fd_set_port(3, 0) == 0 && ums_fd_port(3) == 0, "SET_PORT 0 not kept");
+	CHECK(ums_fd_port(4) == 1, "another fd moved with it");
+	CHECK(ums_fd_set_port(3, 1) == 0 && ums_fd_port(3) == 1, "back to the default not kept");
+	ums_fd_init(5);
+	CHECK(ums_fd_port(5) == 1 && ums_fd_init_count() == 1, "UMS_INIT moved fd 5 to port %d", ums_fd_port(5));
+	/* port 0 now needs a slot and the default does not: fd 5 and 11 fds on
+	   port 0 fill the 12 */
+	for (int fd = 20; fd < 31; fd++)
+		CHECK(ums_fd_set_port(fd, 0) == 0, "slot %d refused", fd - 20);
+	CHECK(ums_fd_set_port(40, 0) < 0 && ums_fd_is_bad(40), "a thirteenth fd on port 0 was accepted");
+	CHECK(ums_fd_set_port(41, 1) == 0 && ums_fd_port(41) == 1, "the default needs a slot");
+	ums_fd_forget(5);
+	CHECK(ums_fd_port(5) == 1 && ums_fd_init_count() == 0, "close: fd 5 on port %d", ums_fd_port(5));
+}
+
 /* An fd whose SET_PORT could not be honoured must not reach another port's
  * drive: with the slots all taken, the next fd on port 1 gets errors, not port 0 */
 static void test_fd_set_port_refused_fails_the_requests(void)
@@ -1038,6 +1104,9 @@ static const struct hc_test tests[] = {
 	{ "port1_not_a_drive_goes_back_to_ohci", test_port1_not_a_drive_goes_back_to_ohci, false },
 	{ "port1_umount_goes_back_to_ohci", test_port1_umount_goes_back_to_ohci, false },
 	{ "fd_set_port_refused_fails_the_requests", test_fd_set_port_refused_fails_the_requests, false },
+	{ "boot_keeps_a_drive_in_the_second_socket", test_boot_keeps_a_drive_in_the_second_socket, false },
+	{ "boot_gives_a_device_that_is_not_storage_to_ohci", test_boot_gives_a_device_that_is_not_storage_to_ohci, false },
+	{ "default_port_1", test_default_port_1, false },
 	{ "keepalive_follows_open_fds_that_sent_init", test_keepalive_follows_open_fds_that_sent_init, false },
 };
 

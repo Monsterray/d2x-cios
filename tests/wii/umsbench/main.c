@@ -4,10 +4,11 @@
  *     hbc.py run umsbench.dol [--ios=249] [--write-back [--writes=N]]
  *                             [--big-writes=N] [--timeout=N] [--quirks=N] [--log]
  *                             [--pattern=N]   (SCRATCH drives only: overwrites)
- *                             [--port=N] [--alternate] [--seq=MIB]
+ *                             [--port=N|none] [--alternate] [--seq=MIB]
  *
  * --port=N (0 or 1) sends SET_PORT N on the fd before UMS_INIT: the drive of
- * that USB port (docs/usb-ports.md). --alternate then also starts the other
+ * that USB port (docs/usb-ports.md); --port=none sends no SET_PORT, so the fd
+ * gets the module's default port. --alternate then also starts the other
  * port on the same fd and switches between the two ten times, reading the
  * capacity and one sector of each drive; they must stay the same per port.
  *
@@ -316,6 +317,7 @@ static int bench(int argc, char **argv)
 	int dump = 0;
 	int pattern = 0;
 	u32 port = 0;
+	bool no_port = false;
 	bool alternate = false;
 	bool list_slots = false;
 	u32 seq_mib = 0;
@@ -341,6 +343,8 @@ static int bench(int argc, char **argv)
 			dump = atoi(argv[i] + 7);
 		else if (!strncmp(argv[i], "--pattern=", 10))
 			pattern = atoi(argv[i] + 10);
+		else if (!strcmp(argv[i], "--port=none"))
+			no_port = true;
 		else if (!strncmp(argv[i], "--port=", 7))
 			port = strtoul(argv[i] + 7, NULL, 10);
 		else if (!strcmp(argv[i], "--alternate"))
@@ -390,9 +394,13 @@ static int bench(int argc, char **argv)
 		say("RESULT ios=%u error=open heap=%d fd=%d\n", ios, heap, fd);
 		return 1;
 	}
-	s32 port_ret = IOS_IoctlvFormat(heap, fd, USB_IOCTL_SET_PORT, "i:", port);
-	if (port)
-		say("umsbench: SET_PORT(%u) = %d\n", port, port_ret);
+	if (no_port)
+		say("umsbench: no SET_PORT: the module's default port\n");
+	else {
+		s32 port_ret = IOS_IoctlvFormat(heap, fd, USB_IOCTL_SET_PORT, "i:", port);
+		if (port)
+			say("umsbench: SET_PORT(%u) = %d\n", port, port_ret);
+	}
 	if (io_timeout)
 		say("umsbench: SET_TIMEOUT(%u) = %d\n", io_timeout,
 		    IOS_IoctlvFormat(heap, fd, USB_IOCTL_UMS_SET_TIMEOUT, "i:", io_timeout));

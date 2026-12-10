@@ -2,12 +2,13 @@
  * The USB port of each client fd of /dev/usb2 (docs/usb-ports.md). The loader,
  * the FAT module and the DIP plugin each have an fd of their own, and each may
  * use a different drive. An fd that never sent USB_IOCTL_UMS_SET_PORT is on
- * port 0, as before. Included by loop.c, and by the host tests
- * (tests/host/ums/ums_unit.c), which exercise it.
+ * the default port, port_dflt: 0, as before, unless the EHCI module found a
+ * drive in the second socket only (ums_default_port). Included by loop.c, and
+ * by the host tests (tests/host/ums/ums_unit.c), which exercise it.
  *
- * Slots hold fd + 1, so that 0 is a free slot. Port 0 needs no slot, except for
- * an fd that sent UMS_INIT (fdport_init, EHCI module only), which is recorded
- * in its slot too.
+ * Slots hold fd + 1, so that 0 is a free slot. The default port needs no
+ * slot, except for an fd that sent UMS_INIT (fdport_init, EHCI module only),
+ * which is recorded in its slot too.
  */
 #ifndef FDPORT_H
 #define FDPORT_H
@@ -25,6 +26,7 @@
 
 static s32 port_fd[PORT_FDS];
 static u8  port_of[PORT_FDS];		/* the port or PORT_BAD, and PORT_INIT */
+static u8  port_dflt;			/* the port of an fd without a slot */
 
 /* The index of key (an fd + 1) in a slot table, or -1. Key 0 finds a free slot. */
 static int fd_find(const s32 *tab, int n, s32 key)
@@ -48,7 +50,7 @@ static int fdport_slot(s32 fd, int n)
 		i = fd_find(port_fd, n, 0);
 		if (i >= 0) {
 			port_fd[i] = fd + 1;
-			port_of[i] = 0;
+			port_of[i] = port_dflt;
 		}
 	}
 
@@ -60,31 +62,31 @@ static u32 fdport_get(s32 fd)
 {
 	int i = fd_find(port_fd, PORT_FDS, fd + 1);
 
-	return i < 0 ? 0 : port_of[i] & ~PORT_INIT;
+	return i < 0 ? port_dflt : port_of[i] & ~PORT_INIT;
 }
 
 /*
  * SET_PORT: 0, or -1 when it cannot be honoured: a port that does not exist, or
  * all slots taken. The caller ignores that result more often than not (USB
- * Loader GX does), and an fd left on port 0 would then read and write the
- * drive of port 0 while it means port 1. So the fd is marked PORT_BAD: its
- * requests fail until it sends SET_PORT 0, or SET_PORT for a port that works,
- * or is closed. (With all 16 slots taken even the mark has no room: that is
- * more fds than the module will ever have.)
+ * Loader GX does), and an fd left on the default port would then read and
+ * write that port's drive while it means the other. So the fd is marked
+ * PORT_BAD: its requests fail until it sends SET_PORT for the default port,
+ * or for a port that works, or is closed. (With all 16 slots taken even the
+ * mark has no room: that is more fds than the module will ever have.)
  */
 static s32 fdport_set(s32 fd, u32 port, u32 nports)
 {
 	int i = -1;
 
 	if (port < nports) {
-		/* Port 0 is the default: it needs no slot */
-		i = port ? fdport_slot(fd, PORT_FDS_USE) : fd_find(port_fd, PORT_FDS, fd + 1);
+		/* The default port needs no slot */
+		i = port != port_dflt ? fdport_slot(fd, PORT_FDS_USE) : fd_find(port_fd, PORT_FDS, fd + 1);
 		if (i >= 0) {
 			port_of[i] = (port_of[i] & PORT_INIT) | port;
-			if (!port_of[i])        /* port 0, and no UMS_INIT: no slot needed */
-				port_fd[i] = 0;
+			if (port_of[i] == port_dflt)    /* the default, no UMS_INIT: no slot needed */
+				port_fd[i] = port_of[i] = 0;
 		}
-		if (!port || i >= 0)
+		if (port == port_dflt || i >= 0)
 			return 0;
 	}
 

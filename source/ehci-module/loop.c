@@ -34,6 +34,7 @@
 #include "sdhc_server.h"
 #include "stealth.h"
 #include "syscalls.h"
+#include "tinyehci.h"
 #include "usbstorage.h"
 #include "fdport.h"
 #include "utils.h"
@@ -421,6 +422,12 @@ s32 EHCI_Loop(void)
 	if (ret < 0)
 		return ret;
 
+#ifndef D2X_DEBUG
+	/* A client that never sends SET_PORT: port 0, or the second socket when
+	   only it had a drive at start (not in +dbg: always port 0 there) */
+	port_dflt = ums_default_port;
+#endif
+
 	/* Main loop */
 	while (1) {
 		ipcmessage *message = NULL;
@@ -468,7 +475,7 @@ s32 EHCI_Loop(void)
 				/* Set discovered flag */
 				discovered = 1;
 
-				/* A reused fd number starts clean: port 0, not in UMS mode */
+				/* A reused fd number starts clean: the default port, not in UMS mode */
 				fdport_forget(resultfd);
 
 				ret = resultfd;

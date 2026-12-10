@@ -56,6 +56,9 @@ struct ehci_hcd *ehci = &_ehci;
 
 #include "ehci.c"
 
+/* The port of a client that never sends SET_PORT: 0, or 1 when only the
+   second socket has a drive at module start */
+u32 ums_default_port;
 
 s32 EHCI_Init(void)
 {
@@ -78,10 +81,26 @@ s32 EHCI_Init(void)
 
 	/* Release non USB2 ports */
         ehci_release_ports();
+#ifdef D2X_DEBUG
+	/* +dbg has no room for ehci_keep_storage_port() (docs/module-size.md):
+	   the second socket goes to OHCI at start, as before; a UMS_INIT on port 1
+	   takes it back */
+	ehci_release_port(1);
+#endif
 
 	/* Leave a drive left mid-transfer by a previous reset clean: reset the
 	   ports that have a drive, power cycle them if the ports switch power */
 	ehci_startup_recover();
+
+#ifndef D2X_DEBUG
+	/* The second socket stays EHCI's for a drive only. With no drive for EHCI
+	   in the first socket, it is the port of the clients that never send
+	   SET_PORT (docs/usb-ports.md). */
+	if (ehci_keep_storage_port(1)) {
+		u32 s = ehci_readl(&ehci->regs->port_status[0]);
+		ums_default_port = (s & PORT_OWNER) || !(s & PORT_CONNECT);
+	}
+#endif
 
 	return 0;
 }

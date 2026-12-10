@@ -339,6 +339,21 @@ s32 ehci_control_message(struct ehci_device *dev, u8 type, u8 req, u16 value, u1
 		*(u8 *)buf = 0;
 		return 1;
 	}
+	if (type == 0x80 && req == USB_REQ_GETDESCRIPTOR && value == USB_DT_CONFIG << 8) {
+		/* the configuration as a drive sends it (USB 2.0 9.6.3 to 9.6.6): one
+		   interface, mass storage, SCSI, Bulk-Only, and two bulk endpoints;
+		   class 0xff (vendor) for a device that is not storage */
+		u8 c[32] = { 9, USB_DT_CONFIG, 32, 0, 1, 1, 0, 0x80, 50,
+			     9, USB_DT_INTERFACE, 0, 0, 2, 0x08, 0x06, 0x50, 0,
+			     7, USB_DT_ENDPOINT, EP_IN, 2, SIM_MAXPACKET & 0xff, SIM_MAXPACKET >> 8, 0,
+			     7, USB_DT_ENDPOINT, EP_OUT, 2, SIM_MAXPACKET & 0xff, SIM_MAXPACKET >> 8, 0 };
+		u32 n = len < sizeof(c) ? len : sizeof(c);
+		if (sim.not_storage)
+			c[14] = 0xff;
+		sim.config_reads++;
+		memcpy(buf, c, n);
+		return n;
+	}
 	return 0;
 }
 

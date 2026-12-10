@@ -965,6 +965,10 @@ int ehci_discover(void)
 }
 /* wii: quickly release non ehci or not connected ports,
    as we can't kick OHCI drivers laters if we discover a device for them.
+   Port 2 is the internal Bluetooth module: always released. Port 1 (the
+   top rear socket) stays with EHCI when a device that is not low speed is
+   on it; ehci_startup_recover() then releases a full-speed one, and
+   ehci_keep_storage_port() anything that is not a drive (docs/usb-ports.md).
 */
 int ehci_release_ports(void)
 {
@@ -975,7 +979,7 @@ int ehci_release_ports(void)
         for(i = 0;i<ehci->num_port; i++){
           status_reg = &ehci->regs->port_status[i];
           u32 status = ehci_readl(status_reg);
-          if (i==1 || i==2 || !(PORT_CONNECT&status) || PORT_USB11(status))
+          if (i==2 || !(PORT_CONNECT&status) || PORT_USB11(status))
             ehci_writel( PORT_OWNER,status_reg); // release port.
         }
         return 0;

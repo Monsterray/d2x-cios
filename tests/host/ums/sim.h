@@ -87,6 +87,8 @@ struct sim {
 	bool no_setaddr;        /* the first descriptor request is answered, but
 	                           SET_ADDRESS and everything after it are not */
 	u32 silent_xfers;       /* transfers that got no answer for those two */
+	bool not_storage;       /* its interface is vendor class (a LAN adapter), not 8 */
+	u32 config_reads;       /* GET_DESCRIPTOR(configuration) requests */
 
 	/* the controller: USBCMD and USBSTS as ehci_recover.h uses them */
 	u32 hc_cmd;             /* USBCMD */
@@ -162,6 +164,8 @@ s32 ums_init(void);             /* USBStorage_Init(): UMS_INIT on a mounted driv
 int ums_keepalive_ready(void);  /* USBStorage_Keepalive_Ready() */
 int ums_is_dead(void);
 void ums_startup(void);         /* ehci_startup_recover(), as EHCI_Init() calls it */
+int ums_keep_port(int port);    /* ehci_keep_storage_port(), as EHCI_Init() calls it */
+void ums_set_default_port(int port);    /* fdport.h's port_dflt (ums_default_port) */
 int ums_power_cycle(void);      /* ehci_port_power_cycle(0) */
 int ums_quiesce(void);          /* ehci_async_quiesce(), then ehci_async_resume() if it asks */
 s32 USBStorage_Read_Sectors(u32 sector, u32 numSectors, void *buffer);

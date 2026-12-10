@@ -150,4 +150,51 @@ int ehci_init_port(int port)
 	return retval;
 }
 
+/*
+ * At module start (EHCI_Init), after ehci_release_ports() and
+ * ehci_startup_recover(): a high-speed device in the second socket is still
+ * EHCI's. Keep it only when it is mass storage (an interface of class 8), so
+ * the storage driver can serve it; anything else (a LAN adapter, a hub) goes
+ * back to OHCI, where IOS can use it, as before. 1 when the port is kept.
+ * Not in +dbg, which has no room for it: there EHCI_Init() releases the
+ * second socket at start, as before (docs/module-size.md).
+ */
+#ifndef D2X_DEBUG
+int ehci_keep_storage_port(int port)
+{
+	struct ehci_device *dev = &ehci->devices[port];
+	u32 s = ehci_readl(&ehci->regs->port_status[port]);
+	u8 *cfg;
+	int i, len, keep = 0;
+
+	if ((s & PORT_OWNER) || !(s & PORT_CONNECT))
+		return 0;
+	dev->port = port;
+	cfg = USB_Alloc(64);
+	if (cfg) {
+		memset(cfg, 0, 64);
+		ehci_enum_arm(EHCI_ENUM_DISCOVER_MS);
+		/* the configuration's header gives its length; then up to 64 bytes */
+		if (ehci_init_port(port) >= 0 &&
+		    ehci_control_message(dev, USB_CTRLTYPE_DIR_DEVICE2HOST, USB_REQ_GETDESCRIPTOR,
+					 USB_DT_CONFIG << 8, 0, 9, cfg) >= 0) {
+			len = cfg[2] | cfg[3] << 8;
+			if (len > 64)
+				len = 64;
+			if (len > 9 && ehci_control_message(dev, USB_CTRLTYPE_DIR_DEVICE2HOST,
+				USB_REQ_GETDESCRIPTOR, USB_DT_CONFIG << 8, 0, len, cfg) >= 0)
+				for (i = 0; i + 5 < len && cfg[i] >= 2; i += cfg[i])
+					if (cfg[i + 1] == USB_DT_INTERFACE && cfg[i + 5] == 8)
+						keep = 1;
+		}
+		ehci_enum_disarm();
+		USB_Free(cfg);
+	}
+	if (!keep)
+		ehci_release_port(port);
+
+	return keep;
+}
+#endif
+
 #endif
