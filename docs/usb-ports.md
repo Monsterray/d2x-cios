@@ -1,6 +1,6 @@
 # USB ports: how d2x picks a drive, and the plan for both ports
 
-Status: implemented and host-tested. **Nobody ran it on a Wii.** Sections 1 to 5 are the investigation and design, as written before the code. Section 7 says what exists and where it differs from the design. Section 8 is the client API for loader authors. Section 9 has the limits. Sections 6 and 10 have the Wii test. Paths are relative to the repository root.
+Status: implemented, host-tested, and run on one Wii (lrwii, base 57 build in a spare slot, 2026-12-09; the release build only, not +dbg). With a drive in each rear socket: SET_PORT(1) returns 0 and reaches the top drive at high speed (64-sector read 1.85 ms, 18.97 MiB/s at 2048 sectors; base 58 gave 13.8); the bottom drive reads as before (18.08 vs 18.07 MiB/s); write-back changed nothing; alternating ports 0 and 1 read the right drive each time (wrong=0). Not yet run: the default-port-1 path (top drive only), a device that is not storage in the top socket, the +dbg build. Sections 1 to 5 are the investigation and design, as written before the code. Section 7 says what exists and where it differs from the design. Section 8 is the client API for loader authors. Section 9 has the limits. Sections 6 and 10 have the Wii test. Paths are relative to the repository root.
 
 ## 1. How each driver picks a port today
 
