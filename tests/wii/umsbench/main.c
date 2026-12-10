@@ -4,12 +4,22 @@
  *     hbc.py run umsbench.dol [--ios=249] [--write-back [--writes=N]]
  *                             [--big-writes=N] [--timeout=N] [--quirks=N] [--log]
  *                             [--pattern=N]   (SCRATCH drives only: overwrites)
- *                             [--port=N] [--alternate]
+ *                             [--port=N] [--alternate] [--seq=MIB]
  *
  * --port=N (0 or 1) sends SET_PORT N on the fd before UMS_INIT: the drive of
  * that USB port (docs/usb-ports.md). --alternate then also starts the other
  * port on the same fd and switches between the two ten times, reading the
  * capacity and one sector of each drive; they must stay the same per port.
+ *
+ * --seq=MIB times sustained sequential reads, read only: for each request
+ * size in SEQ_SIZES (512-byte sectors) it reads MIB MiB in a row, 3 passes,
+ * each pass at a new place after the middle of the drive (so the drive's
+ * cache does not serve a pass from the one before), and prints the median
+ * MiB/s with the range, and a SEQ line per size. The read ioctl takes a u32
+ * count, but both modules narrow it to a u16 (USBStorage_Read(), EHCI and
+ * USBS), so a request can be at most 65535 sectors; SEQ_SIZES stays far
+ * below. EHCI bases split a request into 32 KiB SCSI commands; base 58 sends
+ * one READ(10) per request and splits its data phase into 16 KiB transfers.
  *
  * --timeout and --log need an EHCI module built with EHCI_DEBUG_LOG:
  * --timeout sets its sector I/O timeout (usb_timeout units; 1000000 is
@@ -51,6 +61,12 @@
 
 #define RUNS      20
 #define BIG       64            /* sectors: the EHCI module's 32 KB transfer */
+
+/* --seq request sizes, in 512-byte sectors; SEQ_MAX is the largest */
+static const u32 SEQ_SIZES[] = {8, 64, 128, 256, 512, 1024, 2048};
+#define SEQ_N      (sizeof(SEQ_SIZES) / sizeof(SEQ_SIZES[0]))
+#define SEQ_MAX    2048
+#define SEQ_PASSES 3
 
 static char dev_usb2[] ATTRIBUTE_ALIGN(32) = "/dev/usb2";
 static s32 heap = -1, fd = -1;
@@ -211,6 +227,84 @@ done:
 	free(tmd);
 }
 
+static double mibps(u32 mib, u64 us)
+{
+	return us ? mib * 1e6 / us : 0;
+}
+
+/* --seq: sustained sequential reads, read only. Returns 0, or 1 on the first
+   failed read (its SEQ line says error=, so umsbench.py fails the run). */
+static int seq_bench(u32 ios, u32 sectors, u32 sector_size, u32 mib)
+{
+	/* MEM2, 32-byte aligned, from the bottom of the MEM2 arena: an IOS heap
+	   cannot hold it (libogc's IPC heaps share 128 KiB, rvl.ld's __ipcbuffer),
+	   and malloc's sbrk starts from the arena's new bottom. */
+	u8 *sbuf = (u8 *) (((u32) SYS_GetArena2Lo() + 31) & ~31u);
+	if ((u32) sbuf + SEQ_MAX * 512 > (u32) SYS_GetArena2Hi())
+		sbuf = NULL;
+	else
+		SYS_SetArena2Lo(sbuf + SEQ_MAX * 512);
+	u32 per_mib = 1024 * 1024 / sector_size;
+	u32 start = (sectors / 2) & ~(SEQ_MAX * 512 / sector_size - 1);
+	u32 avail = sectors - start;
+	u32 region = mib * per_mib;
+
+	if (!sbuf) {
+		say("SEQ ios=%u error=nomem\n", ios);
+		return 1;
+	}
+	if (region > avail)
+		region = avail / per_mib * per_mib;
+	if (region == 0) {
+		say("SEQ ios=%u error=small drive\n", ios);
+		return 1;
+	}
+	mib = region / per_mib;
+	u32 places = avail / region;
+	say("umsbench: seq: %u MiB per pass, %d passes per size, from sector %u%s\n", mib,
+	    SEQ_PASSES, start, places < SEQ_N * SEQ_PASSES ?
+	    " (places reused: the drive's cache may serve some)" : "");
+
+	u32 run = 0;
+	for (u32 z = 0; z < SEQ_N; z++) {
+		u32 count = SEQ_SIZES[z] * 512 / sector_size;
+		u64 us[SEQ_PASSES];
+		if (count == 0)
+			count = 1;
+		for (int p = 0; p < SEQ_PASSES; p++, run++) {
+			u32 lba = start + (run % places) * region;
+			printf("umsbench: seq %u sectors, pass %d of %d at sector %u...\n",
+			       SEQ_SIZES[z], p + 1, SEQ_PASSES, lba);
+			s64 t = gettime();
+			for (u32 done = 0; done < region; done += count) {
+				u32 n = region - done < count ? region - done : count;
+				if (rw(USB_IOCTL_UMS_READ_SECTORS, lba + done, n, sbuf, n * sector_size)) {
+					say("SEQ ios=%u sectors=%u error=read lba=%u pass=%d\n", ios,
+					    SEQ_SIZES[z], lba + done, p + 1);
+					return 1;
+				}
+			}
+			us[p] = ticks_to_microsecs(diff_ticks(t, gettime()));
+		}
+		u64 sorted[SEQ_PASSES];
+		memcpy(sorted, us, sizeof(us));
+		for (int i = 1; i < SEQ_PASSES; i++)
+			for (int j = i; j > 0 && sorted[j - 1] > sorted[j]; j--) {
+				u64 x = sorted[j];
+				sorted[j] = sorted[j - 1];
+				sorted[j - 1] = x;
+			}
+		/* the most time is the least MiB/s */
+		double med = mibps(mib, sorted[SEQ_PASSES / 2]);
+		double lo = mibps(mib, sorted[SEQ_PASSES - 1]), hi = mibps(mib, sorted[0]);
+		say("umsbench: seq %u sectors: %.3f MiB/s (%.3f..%.3f)\n", SEQ_SIZES[z], med, lo, hi);
+		say("SEQ ios=%u sectors=%u bytes=%u mib=%u mibps=%.3f min=%.3f max=%.3f "
+		    "us=%llu,%llu,%llu\n", ios, SEQ_SIZES[z], count * sector_size, mib, med, lo, hi,
+		    us[0], us[1], us[2]);
+	}
+	return 0;
+}
+
 static int bench(int argc, char **argv)
 {
 	u32 ios = 249, sector_size = 0, sectors, lba;
@@ -224,6 +318,7 @@ static int bench(int argc, char **argv)
 	u32 port = 0;
 	bool alternate = false;
 	bool list_slots = false;
+	u32 seq_mib = 0;
 	struct timing r1 = {0}, r64 = {0}, w1 = {0}, w64 = {0};
 	u32 changed = 0;
 
@@ -252,6 +347,8 @@ static int bench(int argc, char **argv)
 			alternate = true;
 		else if (!strcmp(argv[i], "--slots"))
 			list_slots = true;
+		else if (!strncmp(argv[i], "--seq=", 6))
+			seq_mib = strtoul(argv[i] + 6, NULL, 10);
 	}
 
 	console_setup();
@@ -352,6 +449,8 @@ static int bench(int argc, char **argv)
 	       r1.max_us, r1.failed);
 	say("umsbench: read %u sectors: avg %u us, max %llu us, %u failed\n", big, avg(&r64),
 	       r64.max_us, r64.failed);
+	if (seq_mib)
+		seq_bench(ios, sectors, sector_size, seq_mib);
 
 	/* --alternate: both drives on this one fd. Per port, the capacity and a
 	 * checksum of one sector must not change when the other port is used in

@@ -6,6 +6,8 @@ A wii-bench queue job. `hbc.py run` shows umsbench's output only until it
 reloads IOS (the reload drops the network), so umsbench also saves its report
 to sd:/umsbench.txt; this script waits for the Wii to return to HBC, fetches
 that file, and prints it. Example: -- --ios=249 --write-back --writes=20
+(-- --ios=249 --seq=64: sequential-read MiB/s per request size, read only;
+on base 58 it takes about 5 minutes, so pass --timeout 600)
 --video S records the TV for S seconds through the capture card (umsbench
 draws its report there, so a run never looks like a frozen Wii).
 """
