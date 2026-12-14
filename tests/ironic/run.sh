@@ -13,7 +13,7 @@
 #   D2X_BASES       folder of IOSnn-vVVVV/{title.tmd,*.app} extracted from that NAND (private) [required]
 # Optional: SLOT (249) BASE_IOS (56) BASE_VER (5661) CIOS_VER (21011) PORT (55031)
 #   TIMEOUT (seconds for the whole test phase, 3000) KEEP=1 (keep the run folder) WORK=DIR (run folder)
-#   FAT_SIZE_MB (100) FAT_SPC (1)   IRONIC_ARGS="..." extra ironic arguments   IRONIC_SD_LOG=file (SD model log)
+#   FAT_SIZE_MB (100) FAT_SPC (1)   IRONIC_ARGS="..." extra ironic arguments   IRONIC_SD_LOG_BASE=file (SD model log, ".install" and ".test" are added; default WORK/sd.log); IRONIC_SD_FULLLOG=1 logs every register access
 #   NO_BUILD=1 reuse the cIOS built in the last run of this WORK folder
 # Exit status: 0 PASS, 1 FAIL (a check failed), 2 setup error, 3 timeout.
 set -u
@@ -49,6 +49,8 @@ ironic_start() {      # DIR LABEL
     for f in boot0 otp seeprom; do [ -e $f.bin ] || ln -s "$IRONIC_DATA/$f.bin" $f.bin; done
     [ -e nand.bin ] || ln -s "$IRONIC_NAND" nand.bin     # the NAND writes go to saved-writes here
     rm -f "$SOCK"
+    export IRONIC_SD_WRITEBACK=1                  # SD writes go to sd.img (needs the sd-hardening ironic)
+    export IRONIC_SD_LOG=${IRONIC_SD_LOG_BASE:-$work/sd.log}.$2      # one SD model log per phase
     script -qfc "$IRONIC_BIN --logging info -u $PORT --ppc-hle ${IRONIC_ARGS:-}" typescript.$2 >/dev/null 2>&1 </dev/null &
     spid=$!
     for i in $(seq 1 150); do [ -S "$SOCK" ] && break; sleep 1; done

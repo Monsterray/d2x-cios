@@ -4,7 +4,7 @@ One command boots the real d2x cIOS in the [ironic](https://github.com/shinyquag
 
 It exercises the whole SD path d2x ships: FAT module (FatFs) → `cios-lib/sdio.c` → IOS's `/dev/sdio/slot0` → ironic's SDHC model. Dolphin cannot do this: it never runs Starlet code. A later d2x SD module that drives the SDHC directly can run under the same harness.
 
-What it proves is limited to the model. ironic's SDHC and card are written from the SD Host Controller spec and checked against bootmii-reborn's driver; the Wii's controller can differ. A pass here is a necessary condition, not proof for hardware. The model's gaps are in `docs/sd-model-notes.md` in the ironic `sd-hardening` branch.
+What it proves is limited to the model. ironic's SDHC and card are written from the SD Host Controller spec and checked against bootmii-reborn's driver; the Wii's controller can differ. A pass here is a necessary condition, not proof for hardware. The model's gaps are in `docs/sd-model-notes.md` in the ironic `sd-hardening` branch (build `ironic-tui` from that branch: `cargo build --release` in WSL).
 
 ## Run it
 
@@ -49,11 +49,21 @@ The install writes only to the emulated NAND copy. It does not touch a console.
 
 ## Fault runs
 
-The ironic branch adds fault injection to the SD model (syntax in its `docs/sd-model-notes.md`). Pass it in `IRONIC_ARGS` environment as that note says (for example `IRONIC_SD_FAULT=...`; the variable reaches ironic because `run.sh` does not clear the environment). `sdtest.py` then reports which step failed and how the driver recovered; a hang shows as exit 3.
+The ironic branch can inject SD faults (syntax in its `docs/sd-model-notes.md`). Export `IRONIC_SD_FAULT` before `run.sh`; the variable reaches ironic. Quote it: it contains `;`.
+
+```
+IRONIC_SD_FAULT='data_crc,cmd=25,count=1' wsl bash tests/ironic/run.sh    # one write CRC error: d2x retries, run still passes
+IRONIC_SD_FAULT='data_crc,cmd=25,count=always' ...                         # every write fails: the run fails (writes return -101, about 10 s each)
+```
+
+Both were run (2026-12-13): the first logs `data error 0x20 on CMD25` in `sd.log.test` and passes, the second fails the three write checks and leaves the files off the image. A fault counts commands from the first one after ironic starts, install phase included; use `cmd=` and `skip=` so it hits the test phase.
 
 ## Known limits
 
-- ironic runs about 16 times slower than a Wii. A run takes minutes; `MID.BIN` (200 000 bytes) is the biggest read so the test stays short.
+- `/dev/sdio/slot0` lets one file descriptor have the slot (a second open returns -2), so `sdtest.py` reads the capabilities, host control and clock registers through it before the FAT module opens it, and closes it. After the mount only the FAT module has it.
+- `sd.img` is written through only with `IRONIC_SD_WRITEBACK=1` (`run.sh` sets it for the test phase). Without it ironic maps the image copy-on-write and every card write is lost at exit.
+- `fsck.fat` reports a stale free-cluster count in FSINFO (FatFs does not keep it current); `check_image.py` ignores that one message.
+
+- ironic runs about 16 times slower than a Wii. A run takes about two minutes; `MID.BIN` (200 000 bytes) is the biggest read so the test stays short.
 - No USB, no disc drive: only the SD path.
-- `sd.img` is read by ironic at start and written back when it exits (SIGINT). A crashed ironic can leave the image half written; the run is then a failure.
 - The harness checks that `slot0` answers and the capability, host control and clock registers; it does not drive raw SD commands through `slot0` itself.

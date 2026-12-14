@@ -105,23 +105,24 @@ try:
         raise SystemExit
     fat = global_fat
 
-    # 2. mount the SD card: FAT module -> sdio.c -> /dev/sdio/slot0 -> SDHC model (INIT, CMD2/3/7/16/ACMD6, ...)
-    r = ioctlv(fat, FAT_MOUNT_SD, "i", 0xFFFFFFFF)
-    rep("mount SD (partition scan)", r == 0, "r=%d" % r)
-    if r != 0:
-        raise SystemExit
-
-    # 3. the controller as IOS left it, through /dev/sdio/slot0 itself (the FAT module has it open too)
+    # 2. the controller before d2x touches it, through /dev/sdio/slot0 itself (IOS lets one fd have the
+    #    slot, so this is closed before the FAT module opens it)
     s0 = quiet(ipc.IOSOpen, "/dev/sdio/slot0")
     rep("open /dev/sdio/slot0", s0 >= 0, "fd=%d" % s0)
     if s0 >= 0:
         r, caps = hc_read(s0, 0x40)
         rep("SDHC capabilities (0x40)", r == 0 and caps != 0, "r=%d caps=%08x" % (r, caps))
         r, hc = hc_read(s0, 0x28, 1)
-        rep("host control (0x28)", r == 0, "r=%d value=%02x high-speed bit %d" % (r, hc & 0xff, (hc >> 2) & 1))
+        rep("host control (0x28)", r == 0, "r=%d value=%02x" % (r, hc & 0xff))
         r, clk = hc_read(s0, 0x2C, 2)
-        rep("clock control (0x2c)", r == 0 and (clk & 4) != 0, "r=%d value=%04x (bit 2 = SD clock enable)" % (r, clk & 0xffff))
+        rep("clock control (0x2c)", r == 0, "r=%d value=%04x" % (r, clk & 0xffff))
         quiet(ipc.IOSClose, s0)
+
+    # 3. mount the SD card: FAT module -> sdio.c -> /dev/sdio/slot0 -> SDHC model (INIT, CMD2/3/7/16/ACMD6, ...)
+    r = ioctlv(fat, FAT_MOUNT_SD, "i", 0xFFFFFFFF)
+    rep("mount SD (partition scan)", r == 0, "r=%d" % r)
+    if r != 0:
+        raise SystemExit
 
     # 4. directory listing of the root
     cnt = ipc.alloc_raw(4)
@@ -161,7 +162,7 @@ try:
 
     # 9. unmount: flushes FatFs, shuts the SD down; run.sh then compares the image
     r = ioctlv(fat, FAT_UMOUNT_SD, "")
-    rep("unmount SD", r == 0, "r=%d" % r)
+    rep("unmount SD", r >= 0, "r=%d (1: the module shut the SD down)" % r)
 except SystemExit:
     pass
 except Exception:
