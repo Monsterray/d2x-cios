@@ -59,3 +59,20 @@ Results and discussion are in [sd-speed.md](sd-speed.md). `tests/wii/sdbench.py`
 | Measurement | **A/B on one placed file, 253.** develop 5.78-5.80 and 5.81 MiB/s at 128 and 512 KB calls, `+sdsp` 8.01-8.04 and 9.15-9.20. 16 and 32 KB calls identical (3.57, 5.69). | jobs 20261110-234038-ffa606 (develop reinstalled), 20261110-234038-f4d995 (`+sdsp` back), file put by 20261110-234037-0054ff |
 | Install | **`+sdsp` build into 252/56 and 253/58.** `iosdump.py check` all good. FAT module 25344 to 25504 bytes, the rest the same but for the build date. Backups in `d2x-cios-releases/ios-backups/lrwii-sdsp-252-20261110-232050` and `-253-20261110-232123`. | job 20261110-231105-3d1ade |
 | Finding | **lrwii's SD card is nearly full (about 4 MB free)** while other sessions write to it. `--fat-upload 16` fails with ENOSPC, so use `--fat-upload 4`. sdbench's first version could not run (`iosCreateHeap` -22 for a 134 KB heap). Fixed in 3abc0c4. | job 20261110-223727-31b067 |
+
+## fatcheck: the FAT module on a Wii
+
+`tests/wii/fatcheck` tests the cIOS FAT module (`/dev/fat`, FatFs R0.16, FAT32 and exFAT, see [fatfs.md](fatfs.md)) on a real drive or the SD card.
+
+How to run it:
+
+1. Build the program: `make -C tests/wii/fatcheck` (devkitPPC and libogc; on Windows, the devkitPro MSYS2 `make` with `DEVKITPRO` and `DEVKITPPC` set, and `TMP` pointing at a folder you can write).
+2. Make the test images (Docker, and clang or gcc): `python tests/wii/fatcheck/mkimages.py OUTDIR A B`. This writes `disk-A.img` and `disk-B.img` (MBR, partition 0 exFAT, partition 1 FAT32) and `manifest-A.txt` / `manifest-B.txt` (path, size, CRC32 of every file). Put an image on a **scratch** drive: copy it to the SD card and run fatcheck with `--writeimg=sd:/disk-A.img --image-port=P`. That overwrites the drive's partition table.
+3. Queue it, with the drive in port P (`--port=0` is the bottom rear port): `python bench/wiibench.py add --wii lrwii -- python tests/wii/fatcheck.py -- --ios=252 --dev=usb --port=0 [--part=N]`. `--dev=sd` tests the SD card (`--root=DIR` walks only one folder; a whole card takes too long). `--video S` records the TV.
+4. Read the report: fatcheck prints `FILE path size crc` for every file and a last line `RESULT ...`. Compare the `FILE` lines with the manifest. The script exits 0 when `RESULT` is there and no `error=`.
+
+Options for writes (scratch drives only): `--write` makes `/d2xtest`, writes files of odd sizes, reads them back, renames, deletes, unmounts, mounts again and checks the data was flushed. `--raw-port=Q` opens `/dev/usb2` as a second client on port Q while the FAT module holds its drive. `umsbench --alternate --alt-write=N` writes through both ports on one fd and checks that each drive got only its own data (an `ALTWRITE` line).
+
+Run read paths first. A USB test can hang IOS, and a hang needs a power cycle: run write tests with someone at the Wii.
+
+Results: none yet from the rebased branch. The first run (2026-11-11, before the rebase) found writes to drive B through slot 252 port 1 very slow (no hang), and never ran exFAT on a real drive.
