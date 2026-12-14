@@ -1,9 +1,20 @@
 #ifndef _USB2_H_
 #define _USB2_H_
 
+/*
+ * The IOS USB API as libogc has it (usb.h): constants, the USB 2.0 descriptor
+ * structures and the prototypes of the calls the USBS module makes on IOS's
+ * own USB driver, by device id. Not to be confused with the EHCI module's
+ * tinyehci/usb.c, which has calls of the same names that take a struct
+ * ehci_device and run on the EHCI driver directly. The structures are packed,
+ * as the bytes arrive from the device (the pointers at their ends are filled
+ * in by USB_GetDescriptors); the multi-byte fields are little-endian on the bus.
+ */
+
 #include "types.h"
 
-/* Constants */
+/* Constants (the USB_DT_*, USB_REQ_* and USB_CTRLTYPE_* values are from chapter 9
+   of the USB 2.0 specification) */
 #define USB_MAXPATH			64
 
 #define USB_OK				0
@@ -55,7 +66,9 @@
 #define USB_DT_HID_SIZE				9
 #define USB_DT_HUB_NONVAR_SIZE		7
 
-/* control message request type bitmask */
+/* control message request type (bmRequestType) bitmask: direction in bit 7,
+   type in bits 6..5, recipient in bits 4..0; DEVICE2HOST | CLASS | INTERFACE
+   is 0xA1, USB_REQTYPE_GET above */
 #define USB_CTRLTYPE_DIR_HOST2DEVICE	(0<<7)
 #define USB_CTRLTYPE_DIR_DEVICE2HOST	(1<<7)
 #define USB_CTRLTYPE_TYPE_STANDARD	(0<<5)
@@ -185,7 +198,8 @@ s32 USB_GetConfiguration(s32 fd, u8 *configuration);
 s32 USB_SetConfiguration(s32 fd, u8 configuration);
 s32 USB_SetAlternativeInterface(s32 fd, u8 interface, u8 alternateSetting);
 
-/* Compatibility */
+/* Compatibility (libogc's names for the IOS calls; the EHCI module's usb.c
+   has a real USB_ClearHalt that sends CLEAR_FEATURE instead) */
 #define USB_ClearHalt(id, endpoint)	USB_CancelEndpoint(id, endpoint)
 #define USB_ResumeDevice(id)		USB_SuspendResume(id, 1)
 #define USB_SuspendDevice(id)		USB_SuspendResume(id, 0)

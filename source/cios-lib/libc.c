@@ -2,6 +2,18 @@
 #include <stdlib.h>
 #include "mem.h"
 
+/*
+ * The C library the modules link (they build with -ffreestanding -fno-builtin).
+ *
+ * MEM1 rule, for every function here that stores bytes: the Starlet's MEM1
+ * (addresses below MEM1_SIZE) accepts 32-bit writes only. A destination below
+ * MEM1_SIZE is therefore written a byte at a time as a read-modify-write of the
+ * aligned word around it: the word is read, the byte's 8 bits are replaced
+ * (big-endian: byte n of the word is at bits 24 - 8n), and the word is written
+ * back. Above MEM1 plain byte stores are used. The word loops (memset, memcpy)
+ * store whole aligned words, which MEM1 takes as they are.
+ */
+
 static unsigned long long rand_next;
 
 static void memset_inner(void *dest, unsigned char c, size_t size)

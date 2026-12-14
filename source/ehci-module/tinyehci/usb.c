@@ -1,17 +1,34 @@
 /* 
    This file implements libogc usb API, but with ehci direct call
    
-   most of the file credit goes to libogc devs 
+   most of the file credit goes to libogc devs
+
+   It is not compiled on its own: ehci.c includes it (the host tests include
+   it in tests/host/ums/ums_unit.c). The calls take the struct ehci_device of
+   the drive (not a device id, as in the IOS API of usb-module/usb2.h) and go
+   straight to ehci_control_message() and ehci_bulk_message(). The USBS module
+   has the other API, usb2.h, over IOS's own USB driver. The caller is
+   tinyehci/usbstorage.c (USBStorage_Open and its error recovery). 
 */
 
+/* libogc's __usb_control_message also takes a timeout and a callback with its data
+   (h, i): the direct call has neither, so they are dropped. What is passed on:
+   request type, request, wValue, wIndex, wLength, data buffer. */
 #define __usb_control_message(fd, b, c,d, e, f, g, h, i) ehci_control_message(fd,b,c,d,e,f,g)
 
+/* GET_DESCRIPTOR (USB 2.0 9.4.3): wValue is the descriptor type in the high
+   byte and its index in the low byte. Request type 0x80 is device-to-host,
+   standard, to the device (USB_ENDPOINT_IN has the same value). */
 static  s32 __usb_getdesc(struct ehci_device * fd, u8 *buffer, u8 type, u8 index, u8 size)
 {
         printk("usb_get desc %X %X %p\n",type,index,buffer);
 	return __usb_control_message(fd, USB_ENDPOINT_IN ,USB_REQ_GETDESCRIPTOR, (type << 8) | index, 0, size, buffer, NULL, NULL);
 }
 
+/* Returns how many bytes of buffer come before the first endpoint or interface
+   descriptor (bLength is the first byte of a descriptor, bDescriptorType the
+   second): the class- or vendor-specific descriptors that sit between an
+   interface and its endpoints. size is what is left of the configuration. */
 static u32 __find_next_endpoint(u8 *buffer,u32 size)
 {
 	u8 *ptr = buffer;
@@ -26,6 +43,14 @@ static u32 __find_next_endpoint(u8 *buffer,u32 size)
 	return (buffer - ptr);
 }
 
+/* Reads the device descriptor and every configuration of the device into udd,
+   with the interfaces and endpoints of each hung off it by pointer (the tree
+   of usb2.h: usb_devdesc -> configurations -> interfaces -> endpoints, plus
+   the "extra" descriptors of an interface). All of it is allocated with
+   USB_Alloc and is released by USB_FreeDescriptors(). On an error this
+   function has already freed what it made. Returns 0 or a negative errno.
+   The USB fields are little-endian, as the device sends them; cpu_to_le16
+   converts them to the Starlet's big-endian order (it is a byte swap). */
 s32 USB_GetDescriptors(struct ehci_device * fd, usb_devdesc *udd)
 {
 	u8 *buffer = NULL;
@@ -71,6 +96,8 @@ s32 USB_GetDescriptors(struct ehci_device * fd, usb_devdesc *udd)
 			goto free_and_error;
 		}
 
+		/* First the 9-byte configuration header, for its wTotalLength; then the
+		   whole configuration (header, interfaces, endpoints) in one read */
 		retval = __usb_getdesc(fd, buffer, USB_DT_CONFIG, iConf, USB_DT_CONFIG_SIZE);
 		ucd = &udd->configurations[iConf];
 		memcpy(ucd, buffer, USB_DT_CONFIG_SIZE);
@@ -102,6 +129,7 @@ s32 USB_GetDescriptors(struct ehci_device * fd, usb_devdesc *udd)
 		// ...so we have to skip configutation descriptor (and other
 		// descriptors if any) until we found interface descriptors 
 		// identified by bDescriptorType==4.
+		// (4 is USB_DT_INTERFACE, 9 is USB_DT_INTERFACE_SIZE)
 		while (*(ptr+1) != 4 && size >= 9)
 		{
 			u8 bLength = *ptr;
@@ -160,6 +188,9 @@ free_and_error:
 	return retval;
 }
 
+/* Frees what USB_GetDescriptors allocated, from the leaves up. It works on a
+   tree that is only partly built: each level is checked against NULL, and the
+   arrays are zeroed when they are allocated. */
 void USB_FreeDescriptors(usb_devdesc *udd)
 {
 	int iConf, iInterface;
@@ -228,6 +259,9 @@ s32 USB_SetAlternativeInterface(struct ehci_device *fd, u8 interface, u8 alterna
 }
 #include "ums_quirks.h"
 
+/* CLEAR_FEATURE(ENDPOINT_HALT) to the endpoint (USB 2.0 9.4.1): the way out of
+   a STALL on a bulk endpoint. (In the IOS API of usb2.h, USB_ClearHalt is a
+   macro for USB_CancelEndpoint, which is something else.) */
 s32 USB_ClearHalt(struct ehci_device *fd, u8 endpoint)
 {
 	s32 retval;
