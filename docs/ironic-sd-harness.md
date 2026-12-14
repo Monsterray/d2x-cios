@@ -31,6 +31,10 @@ Everything private or workstation-specific is an environment variable:
 | `FAT_SIZE_MB`, `FAT_SPC` | image size and sectors per cluster | 100, 1 |
 | `IRONIC_ARGS`, `IRONIC_SD_LOG` | extra ironic arguments; SD model log file | none |
 
+`D2X_BASES` is a folder of base IOS copies, one folder per base named `IOS<slot>-v<TMD version>` (`IOS56-v5661`), each holding `title.tmd` and one `<content id>.app` per content of that TMD. It is the same layout `tools/check_ciosmaps.py` takes as its `bases` argument, and `build_cios.py` checks every content against the TMD's SHA-1 before it patches anything, so a wrong or partial copy fails at once. The folder is a copy of a Wii's own IOS: private, never in a repo, never published.
+
+Where to get one: the base IOS is not in the repository. Take the stock contents of IOS 56 v5661 from a Wii you own (a NAND backup read with its keys, or an update download), and put them in that layout. Two places that look right do not work: `tests/wii/iosdump` covers slots 200-255 only, and reading `/title/00000001/00000038/content` through `/dev/fs` in ironic returns just the slot's own contents (the stock ones live in `/shared1` under hash names). The folder the harness was developed with was made by an earlier session; how is not recorded.
+
 Exit status: 0 pass, 1 a check failed, 2 setup error (the message says what is missing), 3 timeout. One harness at a time: pyronic's socket is `/tmp/ironic-ppc.sock`.
 
 ## What it does
