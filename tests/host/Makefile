@@ -33,7 +33,7 @@ RUN := $(shell command -v timeout >/dev/null 2>&1 && echo timeout 300)
 .PHONY: all test clean
 all: test
 
-test: ums/test_ums usbs/test_usbs usbs/test_usbs_async fat/test_fat fat/test_exfat fat/test_divmod64 fat/test_diskio sdio/test_sdio dbg/test_dbg \
+test: ums/test_ums usbs/test_usbs usbs/test_usbs_async fat/test_fat fat/test_exfat fat/test_divmod64 fat/test_diskio cioslib/test_libc sdio/test_sdio dbg/test_dbg\
 		ums/test_ums_dbg usbs/test_usbs_dbg sdio/test_sdio_dbg  fat/test_fat_dbg mloadsd/test_sdload
 	$(RUN) ./mloadsd/test_sdload
 	$(RUN) ./ums/test_ums
@@ -43,6 +43,7 @@ test: ums/test_ums usbs/test_usbs usbs/test_usbs_async fat/test_fat fat/test_exf
 	$(RUN) ./fat/test_exfat
 	$(RUN) ./fat/test_divmod64
 	$(RUN) ./fat/test_diskio
+	$(RUN) ./cioslib/test_libc
 	$(RUN) ./sdio/test_sdio
 	$(RUN) ./dbg/test_dbg
 	$(RUN) ./ums/test_ums_dbg
@@ -132,6 +133,11 @@ fat/test_exfat: fat/test_exfat.c fat/test_fat fat/ramdisk.h hostcheck.h
 fat/test_divmod64: fat/test_divmod64.c hostcheck.h $(FATMOD)/divmod64.c
 	$(CC) $(ALL_CFLAGS) -I. -I$(FATMOD) -o $@ fat/test_divmod64.c
 
+# cios-lib's libc.c: memcpy over all alignments and lengths and the MEM1 byte
+# read-modify-write. The ARM ldmia/stmia step is replaced by C, MEM1_SIZE is a variable.
+cioslib/test_libc: cioslib/test_libc.c hostcheck.h $(CIOSLIB)/libc.c
+	$(CC) $(ALL_CFLAGS) -fno-builtin -Wno-pointer-to-int-cast -I. -iquote $(CIOSLIB) -o $@ cioslib/test_libc.c
+
 # The FAT module's diskio.c with the SD and EHCI drivers stubbed on RAM.
 fat/test_diskio: fat/test_diskio.c hostcheck.h fat/stub/mem.h $(FATMOD)/diskio.c \
 		$(FATMOD)/diskio.h
@@ -162,5 +168,5 @@ fat/test_fat_dbg: fat/test_fat_dbg.c fat/ff_unit.c fat/ramdisk.c fat/ramdisk.h h
 
 clean:
 	rm -f ums/test_ums ums/test_ums.exe usbs/test_usbs usbs/test_usbs.exe usbs/*.o \
-		fat/test_fat fat/test_exfat fat/test_divmod64 fat/test_diskio fat/*.o sdio/test_sdio dbg/test_dbg ums/test_ums_dbg \
+		fat/test_fat fat/test_exfat fat/test_divmod64 fat/test_diskio cioslib/test_libc fat/*.o sdio/test_sdio dbg/test_dbg ums/test_ums_dbg \
 		usbs/test_usbs_dbg usbs/test_usbs_async sdio/test_sdio_dbg fat/test_fat_dbg mloadsd/test_sdload

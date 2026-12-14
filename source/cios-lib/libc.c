@@ -61,61 +61,44 @@ void *memset(void *dest, int c, size_t size)
 	return dst;
 }
 
+/* Copy 16 aligned bytes and advance both pointers (the host test replaces this). */
+#ifndef D2X_COPY16
+#define D2X_COPY16(d, s) \
+	__asm__ volatile( \
+		"ldmia %0!, {r2-r5}\n\t" \
+		"stmia %1!, {r2-r5}" \
+		: "+l"(s), "+l"(d) \
+		: \
+		: "r2", "r3", "r4", "r5", "memory")
+#endif
+
+/*
+ * memcpy for the Starlet (ARM926EJ-S, big-endian, Thumb).
+ *
+ * MEM1 (addresses below MEM1_SIZE) takes 32-bit writes only: a byte store
+ * there is not done as a byte. So a byte written to MEM1 is a
+ * read-modify-write of the aligned word that holds it, as in memset and the
+ * str* functions. Big-endian: byte 0 of a word is bits 31..24, so the shift
+ * for the byte at (dest & 3) is 24 - 8 * (dest & 3).
+ *
+ * When both pointers are word-aligned, the bulk of the copy is words: 16
+ * bytes per round with one ldmia/stmia pair (Thumb ldmia/stmia take r0-r7
+ * only, so the registers are fixed), then single words. What is left (up to
+ * 3 bytes, or the whole copy when a pointer is not aligned) goes through the
+ * byte loops. Only those need the MEM1 read-modify-write: aligned word
+ * stores are fine there.
+ *
+ * tests/host/cioslib/test_libc.c checks all alignments and lengths.
+ */
 void *memcpy(void *__restrict dest, const void *__restrict src, size_t size)
 {
 	unsigned int *addr;
 	unsigned int offset;
-	unsigned int tmp1;
-	unsigned int tmp2;
-	unsigned int tmp3;
-	unsigned int tmp4;
-	unsigned int tmp5;
-	unsigned int tmp6;
-	unsigned int tmp7;
-	unsigned int tmp8;
 	void *const dst = dest;
 
-	if (size == 0)
-		return dst;
-
 	if ((((uintptr_t)dest | (uintptr_t)src) & 3) == 0) {
-		if (size > 15) {
-			if (size > 31) {
-				do {
-					tmp1 = *(unsigned int *)((uintptr_t)src);
-					tmp2 = *(unsigned int *)((uintptr_t)src + 4);
-					tmp3 = *(unsigned int *)((uintptr_t)src + 8);
-					tmp4 = *(unsigned int *)((uintptr_t)src + 0xc);
-					tmp5 = *(unsigned int *)((uintptr_t)src + 0x10);
-					tmp6 = *(unsigned int *)((uintptr_t)src + 0x14);
-					tmp7 = *(unsigned int *)((uintptr_t)src + 0x18);
-					tmp8 = *(unsigned int *)((uintptr_t)src + 0x1c);
-					src = (void *)((uintptr_t)src + 0x20);
-					*(unsigned int *)dest = tmp1;
-					*(unsigned int *)((uintptr_t)dest + 4) = tmp2;
-					*(unsigned int *)((uintptr_t)dest + 8) = tmp3;
-					*(unsigned int *)((uintptr_t)dest + 0xc) = tmp4;
-					*(unsigned int *)((uintptr_t)dest + 0x10) = tmp5;
-					*(unsigned int *)((uintptr_t)dest + 0x14) = tmp6;
-					*(unsigned int *)((uintptr_t)dest + 0x18) = tmp7;
-					*(unsigned int *)((uintptr_t)dest + 0x1c) = tmp8;
-					dest = (void *)((uintptr_t)dest + 0x20);
-					size = size - 0x20;
-				} while (size >= 32);
-			}
-
-			for (; size > 15; size -= 16) {
-				tmp1 = *(unsigned int *)((uintptr_t)src);
-				tmp2 = *(unsigned int *)((uintptr_t)src + 4);
-				tmp3 = *(unsigned int *)((uintptr_t)src + 8);
-				tmp4 = *(unsigned int *)((uintptr_t)src + 0xc);
-				src = (void *)((uintptr_t)src + 0x10);
-				*(unsigned int *)dest = tmp1;
-				*(unsigned int *)((uintptr_t)dest + 4) = tmp2;
-				*(unsigned int *)((uintptr_t)dest + 8) = tmp3;
-				*(unsigned int *)((uintptr_t)dest + 0xc) = tmp4;
-				dest = (void *)((uintptr_t)dest + 0x10);
-			}
+		for (; size > 15; size -= 16) {
+			D2X_COPY16(dest, src);
 		}
 
 		for (; size > 3; size -= 4) {
@@ -126,10 +109,11 @@ void *memcpy(void *__restrict dest, const void *__restrict src, size_t size)
 	}
 
 	if ((uintptr_t)dest < MEM1_SIZE) {
+		/* byte copy into MEM1: read-modify-write of the containing word */
 		for (; size != 0; size--) {
 			addr = (unsigned int *)((uintptr_t)dest & ~3);
 			offset = 24 - ((uintptr_t)dest & 3) * 8;
-			*addr = (*addr & ~(0xFF << offset)) | (*(unsigned char *)src << offset);
+			*addr = (*addr & ~(0xFFu << offset)) | ((unsigned int)*(unsigned char *)src << offset);
 			dest = (void *)((uintptr_t)dest + 1);
 			src = (void *)((uintptr_t)src + 1);
 		}
