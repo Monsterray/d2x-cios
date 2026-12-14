@@ -43,6 +43,21 @@ typedef struct {
 	u32 decryptCheck;
 } esAddrInfo;
 
+/*
+ * What the constants below are. The ES and FFS code is Thumb, big-endian, and
+ * the patches write single instructions or bytes of it:
+ *     0x2000  movs r0, #0      r0 = 0, over the signature check
+ *     0x2803  cmp  r0, #3      over the identify check's compare (the encoding, not a claim
+ *                              about the original instruction)
+ *     0x46C0  mov  r8, r8      the Thumb nop, over one instruction
+ *     0xE0    first byte of a Thumb instruction: 0xE0 is an unconditional
+ *             branch ("b"), where the original had a conditional one (0xD0
+ *             beq, 0xD1 bne, ...). The offset byte after it stays, so the
+ *             branch is always taken, to the same target. A forward branch has offset bits 10..8 equal to
+ *             0, which is what 0xE0 leaves, so this works for forward
+ *             branches only. All the patched ones here are.
+ * The addresses are those of the instructions in the named IOS version.
+ */
 static void __Patch_EsModule(esAddrInfo *aInfo)
 {
 	/* Signature check */
@@ -88,7 +103,13 @@ s32 Patch_DipModule(void)
 	switch (ios.dipVersion) {
 	/** 07/11/08 14:34:26 **/
 	case 0x48776F72:      // IOS: 37v5662, 53v5662, 55v5662
-		/* Unencrypted read limit */
+		/* Unencrypted read limit. 0x7ED40000 is data, not an instruction: the
+		 * limit the DIP checks reads against, raised. In 4-byte units (the
+		 * unit the DI commands use for offsets) it is 0x1FB500000 bytes, 128 KiB
+		 * past the end of a dual-layer Wii disc (0x1FB4E0000 = 8511160320).
+		 * The same value is written in every base below, at that base's
+		 * address of the limit. (The unit is read from this match, not from
+		 * a disassembly of the DIP.) */
 		DCWrite32(0x20206640, 0x7ED40000);
 
 		break;

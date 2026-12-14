@@ -442,108 +442,126 @@ static void sdl_finish(s32 err)
 	S.state = SDL_ST_DONE;
 }
 
-/* One step of loading module i: one open, one 2 KB chunk, or the end of a
-   pass. Returns SDL_PENDING while more steps follow, else 0 or SDL_R_*;
-   SDL_E_TIMEOUT and SDL_E_TITLE end the whole run. The entry gets its size
-   and detail. Pass 1 (size, CRC, the head for the validator) writes nothing to
-   the area; pass 2 zeroes the segments and copies them in. */
-static s32 sdl_load_step(u32 i)
+/* Loading one module is a small state machine in S.m.phase (sdl_mod):
+ *
+ *   SDL_M_OPEN   build the path and open the file                    sdl_load_open
+ *   SDL_M_PASS1  read it whole: size, CRC, the head for the validator;
+ *                then validate it, zero its segments    sdl_load_pass1
+ *   SDL_M_PASS2  read it again, a chunk per step, into its segments;
+ *                at the end start the thread                         sdl_load_pass2
+ *
+ * Each helper does one step and returns SDL_PENDING while more steps follow,
+ * else 0 or an SDL_R_* result. sdl_load_step() runs them and closes the file
+ * when a module's run is over, whatever the way it ended. */
+
+/* Open module i's file. The same step goes on into pass 1. */
+static s32 sdl_load_open(u32 i)
+{
+	sdl_item  *it = &S.items[i];
+	sdl_mod   *m  = &S.m;
+	u32 k;
+
+	if (!it->name_ok)
+		return SDL_R_NAME;
+
+	memcpy(sdl_path, SDL_DIR_PATH, sizeof(SDL_DIR_PATH) - 1);
+	for (k = 0; it->name[k]; k++)
+		sdl_path[sizeof(SDL_DIR_PATH) - 1 + k] = it->name[k];
+	sdl_path[sizeof(SDL_DIR_PATH) - 1 + k] = 0;
+
+	m->fd = os_open(sdl_path, SDL_OPEN_READ);
+	if (m->fd < 0) {
+		S.rep.entries[i].detail = m->fd;
+		m->fd = -1;
+		return SDL_R_OPEN;
+	}
+	m->phase = SDL_M_PASS1;
+	m->size  = 0;
+	m->crc   = 0xFFFFFFFF;
+	m->pos   = 0;
+	return 0;
+}
+
+/* Pass 1: one chunk of the file into the size, the CRC and the head. At the end
+   of the file, check it all before the area is touched, then zero the segments
+   and go on to pass 2. Nothing is written to the area before the checks pass. */
+static s32 sdl_load_pass1(u32 i)
 {
 	sdl_item  *it = &S.items[i];
 	sdl_entry *en = &S.rep.entries[i];
 	sdl_elf   *e  = &S.elf;
 	sdl_mod   *m  = &S.m;
-	u32 k, c, o;
+	u32 k, c;
 	s32 n, r;
 
-	if (m->phase == SDL_M_OPEN) {
-		if (!it->name_ok)
-			return SDL_R_NAME;
-
-		memcpy(sdl_path, SDL_DIR_PATH, sizeof(SDL_DIR_PATH) - 1);
-		for (k = 0; it->name[k]; k++)
-			sdl_path[sizeof(SDL_DIR_PATH) - 1 + k] = it->name[k];
-		sdl_path[sizeof(SDL_DIR_PATH) - 1 + k] = 0;
-
-		m->fd = os_open(sdl_path, SDL_OPEN_READ);
-		if (m->fd < 0) {
-			en->detail = m->fd;
-			m->fd = -1;
-			return SDL_R_OPEN;
-		}
-		m->phase = SDL_M_PASS1;
-		m->size  = 0;
-		m->crc   = 0xFFFFFFFF;
-		m->pos   = 0;
+	n = os_read(m->fd, sdl_buf, SDL_BUF);
+	if (n < 0) {
+		en->detail = n;
+		return SDL_R_READ;
 	}
 
-	if (m->phase == SDL_M_PASS1) {
-		n = os_read(m->fd, sdl_buf, SDL_BUF);
-		if (n < 0) {
-			en->detail = n;
-			r = SDL_R_READ;
-			goto fail;
+	if (n > 0) {
+		os_sync_before_read(sdl_buf, n);
+		if (m->size < SDL_HEAD) {
+			c = SDL_HEAD - m->size;
+			memcpy(sdl_head + m->size, sdl_buf, (u32)n < c ? (u32)n : c);
 		}
+		if (it->has_crc)
+			m->crc = sdl_crc32(m->crc, sdl_buf, n);
 
-		if (n > 0) {
-			os_sync_before_read(sdl_buf, n);
-			if (m->size < SDL_HEAD) {
-				c = SDL_HEAD - m->size;
-				memcpy(sdl_head + m->size, sdl_buf, (u32)n < c ? (u32)n : c);
-			}
-			if (it->has_crc)
-				m->crc = sdl_crc32(m->crc, sdl_buf, n);
-
-			m->size += n;
-			if (m->size > SDL_AREA_SIZE) {
-				r = SDL_R_RANGE;
-				goto fail;
-			}
-			return SDL_PENDING;
-		}
-
-		/* The whole file has been read: check it before the area is touched */
-		en->size = m->size;
-
-		if (it->has_crc && ~m->crc != it->crc) {
-			r = SDL_R_CRC;
-			goto fail;
-		}
-
-		r = sdl_check_elf(sdl_head, m->size < SDL_HEAD ? m->size : SDL_HEAD,
-				  m->size, S.taken, S.ntaken, e);
-		if (r)
-			goto fail;
-
-		/* Past the budget, or with a title started, the area is not touched */
-		r = sdl_stop();
-		if (r)
-			goto fail;
-		if (os_seek(m->fd, 0, 0) < 0) {
-			r = SDL_R_READ;
-			goto fail;
-		}
-
-		/* The segments are zeroed first, as Elf_Load does */
-		for (k = 0; k < e->nseg; k++) {
-			os_sync_before_read(SDL_PTR(e->seg[k].vaddr), e->seg[k].memsz);
-			memset(SDL_PTR(e->seg[k].vaddr), 0, e->seg[k].memsz);
-		}
-
-		m->phase = SDL_M_PASS2;
+		m->size += n;
+		if (m->size > SDL_AREA_SIZE)
+			return SDL_R_RANGE;
 		return SDL_PENDING;
 	}
 
-	/* Pass 2: one chunk of the file into the segments that hold it */
+	/* The whole file has been read: check it before the area is touched */
+	en->size = m->size;
+
+	if (it->has_crc && ~m->crc != it->crc)
+		return SDL_R_CRC;
+
+	r = sdl_check_elf(sdl_head, m->size < SDL_HEAD ? m->size : SDL_HEAD,
+			  m->size, S.taken, S.ntaken, e);
+	if (r)
+		return r;
+
+	/* Past the budget, or with a title started, the area is not touched */
+	r = sdl_stop();
+	if (r)
+		return r;
+	if (os_seek(m->fd, 0, 0) < 0)
+		return SDL_R_READ;
+
+	/* The segments are zeroed first, as Elf_Load does */
+	for (k = 0; k < e->nseg; k++) {
+		os_sync_before_read(SDL_PTR(e->seg[k].vaddr), e->seg[k].memsz);
+		memset(SDL_PTR(e->seg[k].vaddr), 0, e->seg[k].memsz);
+	}
+
+	m->phase = SDL_M_PASS2;
+	return SDL_PENDING;
+}
+
+/* Pass 2: one chunk of the file into the segments that hold it. After the last
+   chunk: flush the area, close the file, take the module's box and start its thread. */
+static s32 sdl_load_pass2(u32 i)
+{
+	sdl_entry *en = &S.rep.entries[i];
+	sdl_elf   *e  = &S.elf;
+	sdl_mod   *m  = &S.m;
+	u32 k, c, o;
+	s32 n;
+
 	c = m->size - m->pos < SDL_BUF ? m->size - m->pos : SDL_BUF;
 	n = os_read(m->fd, sdl_buf, c);
 	if (n <= 0) {
 		en->detail = n;
-		r = SDL_R_READ;
-		goto fail;
+		return SDL_R_READ;
 	}
 	os_sync_before_read(sdl_buf, n);
 
+	/* The part of this chunk [pos, pos + n) that lies in each segment's file image */
 	for (k = 0; k < e->nseg; k++) {
 		u32 so = e->seg[k].off, se = so + e->seg[k].filesz;
 		u32 a = m->pos > so ? m->pos : so;
@@ -577,10 +595,28 @@ static s32 sdl_load_step(u32 i)
 			       (void *)(uintptr_t)e->stack, e->stack_size, e->prio);
 	en->detail = (s32)o;
 	return (s32)o < 0 ? SDL_R_THREAD : 0;
+}
 
-fail:
-	os_close(m->fd);
-	m->fd = -1;
+/* One step of loading module i: one open, one 2 KB chunk, or the end of a
+   pass. Returns SDL_PENDING while more steps follow, else 0 or SDL_R_*;
+   SDL_E_TIMEOUT and SDL_E_TITLE end the whole run. The entry gets its size
+   and detail. Pass 1 (size, CRC, the head for the validator) writes nothing to
+   the area; pass 2 zeroes the segments and copies them in. */
+static s32 sdl_load_step(u32 i)
+{
+	s32 r = 0;
+
+	if (S.m.phase == SDL_M_OPEN)
+		r = sdl_load_open(i);
+	if (!r)
+		r = S.m.phase == SDL_M_PASS1 ? sdl_load_pass1(i) : sdl_load_pass2(i);
+
+	/* Over, with a result or an error: the file is closed (after the last
+	   chunk, it already is) */
+	if (r != SDL_PENDING && S.m.fd >= 0) {
+		os_close(S.m.fd);
+		S.m.fd = -1;
+	}
 	return r;
 }
 

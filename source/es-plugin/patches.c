@@ -44,14 +44,27 @@ s32   (*ES_printf)(const char * fmt, ...)                          = 0;
 s32   (*ES_snprintf)(char *str, u32 size, const char *fmt, ...)    = 0;
 
 
+/*
+ * 0x4B004718 is two Thumb instructions, read as one big-endian word:
+ *     0x4B00  ldr r3, [pc, #0]   r3 = the word at (this address + 4)
+ *     0x4718  bx  r3             jump to it (an odd address stays in Thumb)
+ * Followed by the handler's address as a data word, the 8 bytes written at
+ * the start of an ES function make a jump to our function (r3 is clobbered).
+ * The function must be word-aligned, or the pc-relative load reads the wrong
+ * word. The 8 bytes replace the first instructions of the original, so our
+ * handler runs them itself or the code resumes at "address + 8 + 1" (the
+ * +1 marks Thumb), which is what addrOpen and addrIoctlv hold.
+ */
+#define PATCH_LDR_R3_BX_R3 0x4B004718
+
 static void __Patch_EsModule(esAddrInfo *aInfo)
 {
 	/* Patch OPEN handler */
-	DCWrite32(aInfo->open    , 0x4B004718);
+	DCWrite32(aInfo->open    , PATCH_LDR_R3_BX_R3);
 	DCWrite32(aInfo->open + 4, (u32)ES_EmulateOpen);
 
 	/* Patch IOCTLV handler */
-	DCWrite32(aInfo->ioctlv    , 0x4B004718);
+	DCWrite32(aInfo->ioctlv    , PATCH_LDR_R3_BX_R3);
 	DCWrite32(aInfo->ioctlv + 4, (u32)ES_EmulateIoctlv);
 
 	/* Set addresses */

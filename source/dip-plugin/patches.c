@@ -50,6 +50,8 @@ void  (*DI_Free)(void *ptr)               = 0;
 
 static void __Patch_DipModule(dipAddrInfo *aInfo)
 {
+	/* 0x4B004718 is "ldr r3, [pc, #0]; bx r3" followed by the handler's
+	 * address: a jump to our function (see es-plugin/patches.c). */
 	/* Patch DVD driver init stage 2 */
 	DCWrite32(aInfo->init    , 0x4B004718);
 	DCWrite32(aInfo->init + 4, (u32)DI_EmulateInitDrive);
