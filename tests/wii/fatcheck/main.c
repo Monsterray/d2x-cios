@@ -67,7 +67,8 @@ static char dev_fat[] ATTRIBUTE_ALIGN(32) = "fat";
 static char dev_usb2[] ATTRIBUTE_ALIGN(32) = "/dev/usb2";
 static char open_path[64] ATTRIBUTE_ALIGN(32);
 static s32 heap = -1, fatfd = -1;
-static char report[32768];
+static char report[65536];
+static bool truncated;
 static size_t report_len;
 static u32 crc_table[256];
 static u32 fails;               /* every check that did not hold */
@@ -80,9 +81,18 @@ static void __attribute__((format(printf, 1, 2))) say(const char *fmt, ...)
 	int n = vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
 	fputs(line, stdout);
-	if (n > 0 && (size_t) n < sizeof(line) && report_len + n < sizeof(report)) {
+	/* The last 1 KB is for the lines that decide the result, so a long tree walk
+	 * cannot push RESULT out of the saved report. */
+	bool key = !strncmp(line, "RESULT", 6) || !strncmp(line, "FAIL", 4);
+	size_t room = sizeof(report) - (key ? 0 : 1024);
+	if (n > 0 && (size_t) n < sizeof(line) && report_len + n < room) {
 		memcpy(report + report_len, line, n);
 		report_len += n;
+	} else if (n > 0 && !key && !truncated) {
+		static const char msg[] = "REPORT TRUNCATED: use --root=DIR\n";
+		truncated = true;
+		memcpy(report + report_len, msg, sizeof(msg) - 1);
+		report_len += sizeof(msg) - 1;
 	}
 }
 

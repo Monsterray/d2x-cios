@@ -75,4 +75,13 @@ Options for writes (scratch drives only): `--write` makes `/d2xtest`, writes fil
 
 Run read paths first. A USB test can hang IOS, and a hang needs a power cycle: run write tests with someone at the Wii.
 
-Results: none yet from the rebased branch. The first run (2026-11-11, before the rebase) found writes to drive B through slot 252 port 1 very slow (no hang), and never ran exFAT on a real drive.
+Results (lrwii, slot 252 = d2x v21011 base 56 `+sdsp`, 2026-12-13, read only, the branch rebased on develop b35d341; reports in the wii-bench runs folder):
+
+| Kind | Result | Check |
+| --- | --- | --- |
+| Measurement | **exFAT on a real drive, read.** USB port 0 (the bottom rear port) holds disk image A on a 61439999-sector drive. MOUNT_USB of partition 0 (exFAT) took 795 ms, the tree walk 510 ms. All 11 files match `manifest-A.txt` (size and CRC32; made again with `mkimages.py`), `fails=0`. This is also the first exFAT read on a real drive: the Nov 11 run never got that far. | job 20261213-210005-3d00f7 |
+| Measurement | **FAT32 partition 1 of the same drive.** Mounts (795 ms), 4 files listed with CRCs and 2 large files skipped by `--crc-max`; `fails=0`. The partition holds the drive's own game files, not image A's FAT32 half, so there is no manifest to compare to. | job 20261213-210006-a386da |
+| Measurement | **SD card (FAT32).** The card mounts in 91 ms. A walk of one folder (`--root=bootmii`) takes 203 ms, `fails=0`. | job 20261213-210006-f63d0f |
+| Finding | **A whole-card walk filled fatcheck's 32 KB report buffer** (about 680 lines) so the saved report had no `RESULT` line and the job exited 1, although the walk finished (job 20261213-205209-026895). The buffer is 64 KB now, the last 1 KB is kept for `RESULT` and `FAIL` lines, and a cut report says `REPORT TRUNCATED`. | job 20261213-205209-026895 |
+| Finding | **Port 1 mounts nothing:** `MOUNT_USB` returns -101 and GETPARTITION -1 on port 1 (874 ms). No drive was known to be in the top rear port, so this is not yet a result. | job 20261213-210006-87b4fb |
+| Open | **Not run yet:** every write (`--write`, `--writeimg`, `--raw-port`, `umsbench --alt-write`), and the slow writes through port 1 (drive B) seen on Nov 11. They need someone at the Wii (a USB test can hang IOS) and a drive in both ports. Slot 253 was not tested: its size-comments reinstall exited 1 earlier today. |  |
