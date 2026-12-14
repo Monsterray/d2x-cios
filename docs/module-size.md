@@ -15,6 +15,8 @@ Sections:
 - [All together (develop 2026-11-10)](#all-together-develop-2026-11-10)
 - [FAT with cluster-run coalescing (2026-11-10)](#fat-with-cluster-run-coalescing-2026-11-10)
 - [The mload timer fix and the SD response flush (2026-11-11)](#the-mload-timer-fix-and-the-sd-response-flush-2026-11-11)
+- [The top USB socket at start (2026-12-09)](#the-top-usb-socket-at-start-2026-12-09)
+- [memcpy and -fno-tree-loop-optimize (2026-12-13)](#memcpy-and--fno-tree-loop-optimize-2026-12-13)
 
 ## Size work: unused code removed (2026-11-05)
 
@@ -183,3 +185,41 @@ The change keeps EHCI root port 1 for a high-speed drive at start ([usb-ports.md
 | USBS | 12288 | 12120 (168) | 12260 (28) |
 
 EHCI release grows by 336 bytes: the boot check `ehci_keep_storage_port()` and the default port. `+dbg` leaves both out and releases the socket at start as before (+8 bytes): 288 bytes over its region with them in. EHCI `+dbg` (40 free) and USBS `+dbg` (28 free) stay the tightest.
+
+## memcpy and -fno-tree-loop-optimize (2026-12-13)
+
+Two changes, both without a change in speed that matters, against develop 54e1c7b. Measured as above (program headers, `exe` in use; `tools/build.sh`, devkitARM r32).
+
+| Change | Bytes | Why |
+| --- | --- | --- |
+| `cios-lib/libc.c` `memcpy`: the aligned bulk loop is one `ldmia`/`stmia` loop over four registers (r2-r5), 16 bytes a round, then single words. It was an unrolled C loop of 32 and of 16 bytes. The byte tail with the MEM1 read-modify-write is unchanged. | -136 in each of MLOAD, FAT, EHCI, USBS, DIPP and FFSP (-816); ES does not link `memcpy` | The same words move in the same order. Only the unrolling is gone: 4 words a round instead of 8. |
+| `-fno-tree-loop-optimize` in every module's and cios-lib's `CFLAGS` | -616 on top of the memcpy change (-952 alone on develop, from an earlier survey: the two overlap) | Found by trying the `-fno-tree-*` flags one at a time; which loops it changes was not looked into. No source changes. |
+| `sdl_load_step` in `mload-module/sdload.c` split into `sdl_load_open`, `sdl_load_pass1` and `sdl_load_pass2` (readability) | MLOAD -12 | The same steps in the same order. |
+
+`tests/host/cioslib/test_libc.c` runs `memcpy` over all alignments of both pointers, lengths 0 to 70 and up to 300, in plain and MEM1 mode, against a model of the copy that includes the bytes around the destination. The ARM `ldmia`/`stmia` pair is replaced there by a C copy of the same four words (`D2X_COPY16`), so the instructions themselves run only on a Wii.
+
+Release, end of the `exe` segment (free in the last column):
+
+| Module | Region | Before | After memcpy | After flag too | Final | Free | Change |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MLOAD | 12288 | 9384 | 9248 | 9216 | 9204 | 3084 | -180 |
+| FAT | 24576 | 23448 | 23312 | 23208 | 23208 | 1368 | -240 |
+| EHCI | 20480 | 19464 | 19328 | 19208 | 19208 | 1272 | -256 |
+| USBS | 12288 | 12120 | 11984 | 11800 | 11800 | 488 | -320 |
+| DIPP | 8192 | 6716 | 6580 | 6492 | 6492 | 1700 | -224 |
+| ES | 8192 | 2872 | 2872 | 2852 | 2852 | 5340 | -20 |
+| FFSP | 12288 | 6716 | 6580 | 6512 | 6512 | 5776 | -204 |
+
+The sum is -1444. The `+dbg` build (`D2X_VARIANT=dbg EXTRA_CFLAGS=-DD2X_DEBUG`), before and after:
+
+| Module | Region | Before (free) | After (free) | Change |
+| --- | --- | --- | --- | --- |
+| MLOAD | 12288 | 12096 (192) | 11932 (356) | -164 |
+| FAT | 24576 | 24160 (416) | 23928 (648) | -232 |
+| EHCI | 20480 | 20440 (40) | 20192 (288) | -248 |
+| USBS | 12288 | 12260 (28) | 11940 (348) | -320 |
+| DIPP | 8192 | 7760 (432) | 7536 (656) | -224 |
+| ES | 8192 | 2872 (5320) | 2852 (5340) | -20 |
+| FFSP | 12288 | 6716 (5572) | 6512 (5776) | -204 |
+
+The two tightest `+dbg` modules, EHCI (40 free) and USBS (28 free), have room again: 288 and 348 bytes. The `ram` regions did not change. The comment passes in this change (`libc.c`, `usb.c`, `usb2.h`, the patch constants of `es-plugin`, `dip-plugin` and `mload-module`) leave the code the same size. Not done: `-flto` (fails on devkitARM r32), and FAT through `sdhc_server`.
