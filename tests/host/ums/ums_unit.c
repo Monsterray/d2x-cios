@@ -179,7 +179,11 @@ void ums_startup(void)
 {
 	ehci_startup_recover();
 }
+#ifndef D2X_DEBUG
 int ums_keep_port(int port) { return ehci_keep_storage_port(port); }
+#else
+int ums_keep_port(int port) { (void)port; return 0; }	/* +dbg has no ehci_keep_storage_port() */
+#endif
 void ums_set_default_port(int port) { port_dflt = port; }
 int ums_power_cycle(void) { return ehci_port_power_cycle(0); }
 int ums_quiesce(void)
