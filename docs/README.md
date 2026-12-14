@@ -8,6 +8,7 @@ Notes for people working on the cIOS. For setup and the build, start with [CONTR
 | [usb-ports.md](usb-ports.md) | you use or change the second USB port: how each driver picks a drive, `SET_PORT`, the FAT/DIP/NAND-emulation client API, sizes, the Wii test |
 | [sd-high-speed.md](sd-high-speed.md) | you touch the SD card driver: how 50 MHz is switched on, the fallback, the `-DSDIO_NO_HIGH_SPEED` opt-out |
 | [sd-speed.md](sd-speed.md) | you work on SD card read and write speed: the measured causes, the cluster-run change, `sdbench`, the Wii test plan |
+| [ironic-sd-harness.md](ironic-sd-harness.md) | you test the SD path or an SD module without a Wii: boot the real cIOS in the ironic emulator, read and write an SD image, inject SD faults |
 | [debug-build.md](debug-build.md) | you chase a hang inside IOS: the `+dbg` build, its trace, watchdog and fault injection |
 | [mload.md](mload.md) | you touch MLOAD or load modules from the SD card: how mload works, the SD loader (files, limits, report), security, Wii test steps, BootMii-reborn notes |
 | [fatfs.md](fatfs.md) | you touch the FAT module's FatFs (R0.16, exFAT), its size split or `divmod64.c`: what changed from R0.08b, the limits, the Wii test plan |
