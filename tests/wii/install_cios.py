@@ -48,6 +48,12 @@ def main():
                    help="run every step and check except the NAND writes")
     p.add_argument("--timeout", type=int, default=1200)
     a = p.parse_args()
+    # The stock installer (e.g. the installer repo's hbc/d2x-cios-installer/boot.dol) ignores
+    # --auto and waits on the TV for someone to press buttons; the job then times out with
+    # nothing installed. Only the auto-install build writes auto-result.txt.
+    if b"auto-result" not in a.installer.read_bytes():
+        sys.exit(f"install_cios: {a.installer} is not an --auto installer build (no auto-result.txt "
+                 "in it); use the installer repo's auto-install build, sources/d2x-cios-installer.dol")
     group = check_package(a.package)
     wii = wt.bench_wii("install_cios.py")
     conf = (a.package / "ciosconf.cfg").read_text().strip()

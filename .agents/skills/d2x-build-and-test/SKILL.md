@@ -51,6 +51,7 @@ Dolphin does not run Starlet code, so it cannot load or test a cIOS module (see 
 Hardware runs go through the shared bench queue (`wiibench.py add ... -- CMD`, then `wait`). Rules:
 
 - A cIOS install changes the console. Get the user's explicit OK for each install, name the slot and base IOS, and keep a known-good d2x WAD for that slot to restore. Never use a production Wii.
+- Install through the queue with `tests/wii/install_cios.py PACKAGE_DIR INSTALLER_DOL`, where `INSTALLER_DOL` is the installer repo's `--auto` build (`sources/d2x-cios-installer.dol` on its `auto-install` branch). The stock `hbc/d2x-cios-installer/boot.dol` ignores `--auto` and waits for a person on the TV; the script refuses it. After an install job, check that it exited 0 and that the slot holds the new build (identity line or `iosdump`) before any "after" run: queued "after" jobs run even when the install failed.
 - Prefer read-only probes first: which slots hold which cIOS (version and base) is visible from a DOL without writing anything.
 - A job must leave the Wii in the Homebrew Channel and collect its own logs.
 - Test with the kind of drive the bug was seen on, and record the drive (vendor, product, size, file system) with the result.
